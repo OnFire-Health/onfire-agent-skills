@@ -11,7 +11,10 @@ for it.
 
 ## Install
 
-Copy the skill's folder into your agent's skills directory:
+Copy the skill's folder, `skills/<skill>/`, from the latest
+[release](https://github.com/OnFire-Health/onfire-agent-skills/releases) into your agent's skills
+directory. Each release also has the folder as a zip, with its SHA-256, for agents that take an
+upload.
 
 - **Claude Code:** `.claude/skills/onfire-partner-integration/` in your project, or
   `~/.claude/skills/` for every project.

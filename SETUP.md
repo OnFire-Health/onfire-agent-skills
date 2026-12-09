@@ -1,9 +1,10 @@
 # Setting up the Onfire partner-integration skill
 
-This file comes with `onfire-partner-skill-<version>.zip`, an agent skill that helps your coding
-agent (Claude Code, Codex or similar) build your Platform's Onfire integration: connecting
-practitioners over OAuth, reading rate cards, creating invoices and Checkout Sessions, and
-receiving webhooks.
+`onfire-partner-integration` is an agent skill that helps your coding agent (Claude Code, Codex
+or similar) build your Platform's Onfire integration: connecting practitioners over OAuth, reading
+rate cards, creating invoices and Checkout Sessions, and receiving webhooks. It lives in
+[OnFire-Health/onfire-agent-skills](https://github.com/OnFire-Health/onfire-agent-skills), under
+`skills/onfire-partner-integration/`.
 
 The skill knows the API. It can't create your credentials, register your redirect URL or approve a
 connection; those steps are yours and Onfire's. Do steps 1–3 before asking the agent for a
@@ -11,7 +12,7 @@ working connection.
 
 The full API contract is the
 [Onfire Platform Integration Guide](https://onfirehealth.com/developers/platform-connection)
-(also bundled in the zip). This file only covers what you need to get the skill working.
+(also bundled with the skill). This file only covers what you need to get the skill working.
 
 ## 1. Your credentials, and your login redirect URL
 
@@ -67,18 +68,34 @@ chat, ask Onfire to rotate it.
 
 ## 3. Install the skill
 
-Unzip the archive. It contains one folder, `onfire-partner-integration/`, with `SKILL.md` at its
-top. Keep that folder intact.
+The skill is one folder, `onfire-partner-integration/`, with `SKILL.md` at its top. Copy it
+intact from the repository's latest release. For Claude Code, from your project's root:
+
+```
+git clone --depth 1 https://github.com/OnFire-Health/onfire-agent-skills.git /tmp/onfire-agent-skills
+mkdir -p .claude/skills
+cp -R /tmp/onfire-agent-skills/skills/onfire-partner-integration .claude/skills/
+```
+
+Each [release](https://github.com/OnFire-Health/onfire-agent-skills/releases) also has the folder
+as a zip, `onfire-partner-integration-<version>.zip`, with its SHA-256 beside it, for agents that
+take an upload.
 
 - **Claude Code:** put the folder in your repository at `.claude/skills/onfire-partner-integration/`
   (shared with your team through git) or in `~/.claude/skills/` (just you). Start a new session;
   `/onfire-partner-integration` should appear, and the agent loads it on its own for Onfire work.
+- **Codex:** put the folder at `.agents/skills/onfire-partner-integration/` in your repository.
 - **Other agents:** put the folder wherever your agent loads skills from (see its
   documentation). If your agent doesn't support skills, tell it at the start of a session:
   "Read `onfire-partner-integration/SKILL.md` and follow it for all Onfire work."
 
 The Guide is bundled as Markdown (`reference/platform-integration-guide.md`), so the agent can
 read it without web access.
+
+**Updating.** The skill's version is `metadata.version` in `SKILL.md`. Releases are listed at
+https://github.com/OnFire-Health/onfire-agent-skills/releases, each with what changed. To update,
+**delete the old folder first**, then copy the new one in its place (files a release drops would
+otherwise linger), and start a new session.
 
 ## 4. Build and test the connection
 
@@ -105,7 +122,7 @@ staging. Use an address you control.
 ## 5. Receive webhooks
 
 Payment status reaches you by webhook (Guide §7). Ask the agent to build the receiver; the skill
-requires it to pass the signature test vectors shipped in the zip before calling it done. Then:
+requires it to pass the signature test vectors shipped with the skill before calling it done. Then:
 
 1. Deploy the receiver at a public **HTTPS** URL. It must answer `POST` directly, with no login,
    redirect or bot check in front.
