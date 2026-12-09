@@ -1,0 +1,4 @@
+# Fixture bodies are signed bytes: no EOL conversion, ever. A trailing newline breaks the signature.
+fixtures/*.json -text
+fixtures/other-app/*.json -text
+fixtures/gate-closed/*.json -text

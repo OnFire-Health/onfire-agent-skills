@@ -1,0 +1,801 @@
+# Onfire Platform Integration Guide
+
+This guide is for **Platforms** — third-party software that hosts many independent practitioners and integrates with Onfire **on each practitioner's behalf** to list their rate cards, create invoices or Checkout Sessions, read the practitioner's invoices, and receive lifecycle events. It covers authentication, the rate-card, invoice, and Checkout Session APIs, the webhook contract, and what the Partner Terms let you see, with end-to-end examples.
+
+A reference implementation that exercises this entire flow (multi-practitioner OAuth, invoice creation, signed webhook receiver) is available at [https://github.com/onfire-health/platform-demo](https://github.com/OnFire-Health/platform-demo). It predates the Partner Terms, so it doesn't yet tell your records from other apps' ([§7.3](#yours-or-others)).
+
+## Overview
+
+The integration has five stages, covered in detail below:
+
+- **Onboarding** — get your `client_id`/`client_secret` from Onfire; the URLs and scopes you'll need are already documented ([§3](#onboarding)).
+- **Connect a practitioner** — one-time OAuth consent per practitioner; store the resulting access + refresh tokens ([§4](#authentication)).
+- **Resolve the practitioner** — call `/meta/partners/me` once per connection to get their `partner_public_id` ([§5](#resolve-practitioner)).
+- **List rate cards & charge** — show offerings, then create an invoice or a Checkout Session; the guest pays on an Onfire-hosted page ([§6](#apis), [§6.4](#checkout-sessions)).
+- **Register your endpoint, then receive & verify webhooks** — Onfire registers your endpoint on request; verify the signature over the raw request body ([§7](#webhooks)).
+
+What you can see of a practitioner's guests, and of records other apps created, depends on whether the practitioner has accepted Onfire's Partner Terms ([§1.1](#partner-terms)).
+
+## 1. Concepts
+
+| Term | Meaning |
+|---|---|
+| Platform | Your application. You hold **one** OAuth client (Connected App) and connect many practitioners through it. |
+| Connection | One practitioner's authorization of your Platform, established once via OAuth consent. You hold **N** connections (one access/refresh token pair per practitioner). |
+| Practitioner | The Onfire customer you act for. Each is identified to you by a stable `partner_public_id` (prefix `prt_…`) — use it to route webhook events to the right practitioner in your system. |
+| Rate card | A practitioner's purchasable offering. Referenced by an opaque `ref_id`; you pass `ref_id` when creating an invoice or a Checkout Session. The **price is set by the practitioner**, never by you. |
+| Invoice | A charge for a practitioner's client (the **guest**). One you create is identified by your own `external_invoice_ref` (your idempotency key) and Onfire's `invoice_public_id`. Invoices can also be created by other Platforms or in the Onfire partner portal; every invoice has an Onfire UUID, `invoice_id`. |
+| Checkout Session | A hosted payment page for one charge, created when the payer is ready. Identified by your `client_reference_id` and Onfire's `public_id` (`cs_…`). Send the payer to `payer_url`. |
+| Guest | The practitioner's customer who pays. They pay on an Onfire-hosted page (`pay_url` for an invoice, `payer_url` for a Checkout Session); you never handle card/bank data. |
+| Partner Terms | Onfire's Partner Platform Terms of Service. A practitioner's acceptance decides what every app they have connected can see ([§1.1](#partner-terms)). |
+
+**PHI-minimal contract:** Onfire never sends clinical or health information. Outbound webhooks carry money/status, your correlation ids (`partner_public_id`, `external_invoice_ref`, `external_client_ref`, and for a Checkout Session `client_reference_id` plus the `metadata` you authored), and, once the practitioner has accepted the Partner Terms, the guest's contact details in a `client` block ([§7.3](#payload)). Until then, webhooks never carry the guest's name, email, phone, or address.
+
+<a id="partner-terms"></a>
+### 1.1 The Partner Terms: guest details and every invoice
+
+Once a practitioner accepts the Partner Terms (version October 23, 2026), every app they have connected can see the guest's **name and email** on all of their invoices and Checkout Sessions, whichever app created them, or the portal. The Terms apply **per practitioner**:
+
+- **When the practitioner accepts them** in the Onfire partner portal, under **Settings → Company**, or when they're connecting an app. Your app can't accept on their behalf.
+- **On November 22, 2026** (midnight Pacific), the Terms bind every practitioner, accepted or not.
+- **Until a practitioner accepts**, nothing changes for them.
+
+A Platform serving many practitioners will have both kinds at once, so decide per practitioner and per record from what Onfire sends you. Don't use a global switch.
+
+| | Practitioner hasn't accepted | Practitioner has accepted (every practitioner from Nov 22, 2026) |
+|---|---|---|
+| Invoices you created (default reads, [§6.3](#reading-invoices)) | Whole record, guest included | Unchanged |
+| `?scope=all` ([§6.3](#reading-invoices)) | `403` | Every invoice of the practitioner, with guest name and email |
+| Checkout Session read ([§6.4](#checkout-sessions)) | `client.name`, `client.email`; `client.phone` only if you created it | Unchanged |
+| Webhooks for records you created ([§7](#webhooks)) | No `client` key | Adds `client`: the guest as you supplied it |
+| Webhooks for records you didn't create | None | Every `invoice.*` and `checkout_session.*` event, with `client` holding name and email |
+
+Only the app that created a record ever sees the guest's phone, billing address, `member_id`, or pay link.
+
+**Your responsibilities.** Guest names and emails are personal data: protect what you receive as the Partner Terms require (sections 2.4 and 7.5), keep it out of logs and test data, and store only what your product needs. Your stored webhook bodies contain it too. Don't put clinical or health information in `metadata` or any other field you send Onfire (section 7.5(b)); once a practitioner accepts, a Checkout Session's `metadata` reaches every app they have connected. The Terms are at [onfirehealth.com/partner-agreement](https://onfirehealth.com/partner-agreement), and that page is the authoritative version.
+
+<a id="environments"></a>
+## 2. Environments
+
+Each environment involves **three distinct hosts** — the **API base** (used as `$BASE` in the examples below), the **Authorize URL** (where you send the practitioner to consent), and the **Token URL** (Stytch's, not Onfire's — see [§4](#authentication)). They are not interchangeable — using the API base URL where the Token URL belongs (or vice versa) is a common integration mistake we see, and it typically shows up as a `404`.
+
+### Staging
+
+| Purpose | URL |
+|---|---|
+| API base | `https://api-stage.onfirehealth.com` |
+| Authorize URL | `https://staging-partner.onfirehealth.com/oauth/authorize` |
+| Token URL | `https://login-staging-partner.onfirehealth.com/v1/public/project-test-51833b68-1bab-4bf9-b670-544c5785af15/oauth2/token` |
+
+### Production
+
+| Purpose | URL |
+|---|---|
+| API base | `https://api.onfirehealth.com` |
+| Authorize URL | `https://partner.onfirehealth.com/oauth/authorize` |
+| Token URL | `https://login-partner.onfirehealth.com/v1/public/project-live-4f6f7856-c03b-4ea7-b0bd-2a479a0b01f4/oauth2/token` |
+
+All API endpoints in §6 and §7 are relative to the **API base** URL only. All traffic is HTTPS only.
+
+<a id="onboarding"></a>
+## 3. Platform onboarding
+
+Contact us at [partner@onfirehealth.com](mailto:partner@onfirehealth.com). You will need to give us the **redirect URI** you intend to use. It must be `https://`, and it can be updated later. Onfire registers your Connected App and gives you a `client_id` and `client_secret` — your OAuth client credentials (store securely). This is per environment.
+
+<a id="authentication"></a>
+## 4. Practitioner authentication (OAuth 2.0)
+
+Onfire uses the standard **authorization_code** grant via Stytch **Connected Apps**. Each practitioner consents once; you store the resulting tokens and call the API with the practitioner's access token.
+
+**Onfire is purely a resource server.** It only **validates** the access token — the Connected Apps JWKS signature, the audience, the expiry, and the `payment-connection` scope — and **never issues, refreshes, or stores** platform tokens. The entire token lifecycle (authorize, exchange, refresh) is between **your platform and Stytch**; Onfire is not in that loop.
+
+**Note.** The token endpoint is a **separate host from your API base URL** — see the Token URL row for your environment in [§2](#environments). You cannot call it until you complete **step 1** below and receive a `code` — calling it first (e.g. with just your `client_id`/`client_secret` and no code) returns `unauthorized_client`.
+
+### 4.1 Connect a practitioner (one-time consent)
+
+This is the actionable sequence:
+
+1. Generate a random, unguessable `state` value and **persist it server-side** against whatever record represents "this practitioner is mid-connection" in your system — you'll validate it when the browser returns in step 3.
+2. Redirect the practitioner to the **authorize URL** ([§2](#environments)) with your `client_id`, `redirect_uri`, `response_type=code`, that `state`, and the requested `scope=payment-connection offline_access`. Both scopes are required: `payment-connection` grants access to the partner APIs, and `offline_access` is what makes Stytch return a refresh token.
+
+   For example, against staging with dummy values:
+
+   ```
+   # Staging — see §2 for the Authorize URL per environment
+   https://staging-partner.onfirehealth.com/oauth/authorize?response_type=code&client_id=connected-app-test-12345678-4c3d-4e57&redirect_uri=https%3A%2F%2Fapp.example.com%2Foauth%2Fcallback&scope=payment-connection%20offline_access&state=123456-unguessable-sha
+   ```
+
+   The authorize URL requires the practitioner to already be logged into their own Onfire account. If they are not, it redirects to login and then back here, and then renders the consent widget. A practitioner who hasn't accepted the Partner Terms is asked to accept them on the way ([§1.1](#partner-terms)). There is **no payout or bank-account gate** on this page: a practitioner who has not finished payout setup can still connect your platform. Payout readiness is the practitioner's concern and does not affect the connection or your token.
+
+   `redirect_uri` on this URL is informational. The value that actually sends the practitioner back to you is the one **registered against your `client_id`**. Keep the query-string value identical to the registered one, and do not treat the query string as your security boundary.
+3. **On approval:** Onfire redirects back to your registered `redirect_uri` with `?code=…&state=…`.
+   **On denial** — the practitioner declines consent — you instead receive `?error=access_denied&error_description=…&state=…` (RFC 6749 §4.1.2.1-style).
+   Either way: verify the returned `state` matches the one you generated in step 1 and haven't already consumed — this is your CSRF protection — and discard/reject it if it doesn't. If `error` is present, stop; do not attempt a token exchange.
+4. Exchange the `code` at **Stytch's token endpoint** — the Token URL for your environment, from [§2](#environments) — using HTTP Basic auth with `client_id:client_secret`:
+
+   ```
+   # STYTCH_TOKEN_URL = the Token URL for your environment — see §2
+   curl -X POST "$STYTCH_TOKEN_URL" \
+     -u "$CLIENT_ID:$CLIENT_SECRET" \
+     -d grant_type=authorization_code \
+     -d code="<code>" \
+     -d redirect_uri="https://platform.example.com/api/oauth/callback"
+   # → { "access_token": "...", "refresh_token": "...", "expires_in": 3600, ... }
+   ```
+
+`redirect_uri` in the exchange must match the one on the authorize request. Store the `access_token` + `refresh_token` **per practitioner**, encrypted at rest. The access token is a JWT scoped to exactly that practitioner — it can never act for another.
+
+### 4.2 Refresh
+
+When the access token nears or reaches expiry, exchange the refresh token at the **same Stytch token endpoint** (`grant_type=refresh_token`) for a new access token. Onfire is not involved.
+
+```
+# Same Stytch token endpoint; Onfire is not involved.
+curl -X POST "$STYTCH_TOKEN_URL" -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=refresh_token -d refresh_token="<refresh_token>"
+```
+
+Refresh tokens are per practitioner. Serialize refreshes for one connection, so two workers don't race on the same refresh token.
+
+### 4.3 Access token TTL
+
+The access token is **issued and timed by Stytch**, its lifetime is surfaced to you as `expires_in` in the token-exchange response and as the `exp` claim in the JWT. The current lifetime is **3600 seconds (60 minutes)**.
+
+**Read `expires_in` programmatically** rather than hardcoding 3600. Refresh **proactively** shortly before it elapses; because there is **no clock-skew leeway** in validation, refresh slightly ahead of `exp` rather than exactly at it. Also refresh **reactively on a `401`** (see [§9](#errors)).
+
+### 4.4 Calling the API
+
+Send the practitioner's access token as a bearer token:
+
+```
+Authorization: Bearer <access_token>
+```
+
+<a id="resolve-practitioner"></a>
+## 5. Resolve the practitioner — `GET /api/v1/meta/partners/me`
+
+The access token does **not** carry `partner_public_id`. Call `/me` once per connection, right after consent, and store the result. `partner_public_id` is the stable key Onfire uses to attribute invoices, Checkout Sessions, and webhooks to this practitioner — key your connection record on it, not on an organization id alone.
+
+```
+curl "$BASE/api/v1/meta/partners/me" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```
+{
+  "partner_id": 42,
+  "partner_public_id": "prt_9f1c3a7b8d2e4f60a1b2c3d4e5f60718",
+  "partner_name": "The Happy Health Co",
+  "bill_com_vendor_status": "VERIFIED"
+}
+```
+
+`partner_public_id` is the **routing key**: every webhook you receive carries it, so this mapping is how you attribute events to the right practitioner. `bill_com_vendor_status` reports payout readiness only. It does not gate the connection.
+
+Calling `/me` also tells Onfire your app acts for this practitioner. Once they accept the Partner Terms, that's what starts events for records other apps created ([§7](#webhooks)).
+
+<a id="apis"></a>
+## 6. APIs
+
+### 6.1 List rate cards — `GET /api/v1/meta/partner-rate-cards/`
+
+Returns the calling practitioner's **active** rate cards (no cross-tenant data). Optional query params: `type_filter` (`bundle` or `addOn`), `search`, `sort_by` (`<field>_asc` or `<field>_desc`), `skip`, `limit`.
+
+```
+curl "$BASE/api/v1/meta/partner-rate-cards/" -H "Authorization: Bearer $ACCESS_TOKEN"
+```
+
+```
+[
+  {
+    "rate_card_id": 1201,
+    "partner_id": 42,
+    "company": "The Happy Health Co",
+    "product_name": "Initial Consultation",
+    "ref_id": "rc_7c2a91e4",
+    "sub_title": "60-minute intake",
+    "type": "bundle",
+    "duration": "6", // installment months
+    "full_price": "2050.00",
+    "installments_price": "1999.50",
+    "full_price_only": false,
+    "selling_mode": "finite",
+    "subscription_price": null,
+    "created_at": "2026-06-01T12:00:00Z",
+    "updated_at": "2026-06-01T12:00:00Z"
+  },
+  {
+    "rate_card_id": 1202,
+    "partner_id": 42,
+    "company": "The Happy Health Co",
+    "product_name": "Monthly Membership",
+    "ref_id": "rc_4be019d2",
+    "type": "bundle",
+    "duration": null,
+    "full_price": "149.00", // = subscription_price on a subscription card
+    "installments_price": null,
+    "full_price_only": false,
+    "selling_mode": "ongoing",
+    "subscription_price": "149.00", // charged every month until the member cancels
+    "created_at": "2026-06-01T12:00:00Z",
+    "updated_at": "2026-06-01T12:00:00Z"
+  }
+]
+```
+
+Use the `ref_id` when creating an invoice or a Checkout Session. You display the price; you never set it. Key on `ref_id`, not `rate_card_id`: the integer id differs between environments.
+
+<a id="subscription-rate-cards"></a>
+#### Subscription rate cards
+
+`selling_mode` says what kind of rate card it is:
+
+- **`finite`**: a one-time purchase. `full_price` is the price, and `installments_price` / `duration` describe the installment option when one is offered.
+- **`ongoing`**: a **subscription**. The member is charged `subscription_price` **every month until they cancel**. `full_price` carries the same figure so a price column is never blank, but it is a monthly charge, not a one-time price: check `selling_mode` before labelling it. `installments_price` and `duration` are always `null`.
+
+To sell a subscription, create a Checkout Session for it ([§6.4](#checkout-sessions)) with `quantity` 1. A subscription rate card can't be invoiced yet ([§6.2](#create-invoice)).
+
+To fetch one rate card by its `ref_id`: `GET /api/v1/meta/partner-rate-cards/ref/{ref_id}`.
+
+<a id="create-invoice"></a>
+### 6.2 Create an invoice — `POST /api/v1/core/partner/invoices/`
+
+Creates an invoice for a guest and emails them an Onfire-hosted payment link. The **amount is derived server-side from the rate card** — you cannot supply it. The email goes out on staging too, so use a guest address you control when testing.
+
+Invoices are for **`finite`** rate cards only. A subscription (`selling_mode: "ongoing"`) rate card is refused with a `422`; sell it through a Checkout Session instead ([§6.4](#checkout-sessions)).
+
+**Request body**
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `ref_id` | string | yes | The rate card's `ref_id`. |
+| `external_invoice_ref` | string | yes | **Your** invoice id. Idempotency key (see below). |
+| `client_email` | string (email) | yes | Guest email (where the pay link is sent). |
+| `client_name` | string | yes | Guest name. |
+| `client_phone` | string | no | Guest phone. |
+| `client_billing_address` | object | no | Guest billing address: `line1`, `city`, `state`, `postal_code`, and optionally `line2` and `country`. |
+| `external_client_ref` | string | no | Your id for the guest; echoed back on webhooks to correlate multiple invoices for the same guest. |
+
+**Phone and address are optional.** Leave `client_phone` and `client_billing_address` out, or send `null`, when you don't hold them for the guest. A blank value counts as not sent and is stored as `null`:
+
+- a `client_phone` that is empty or only whitespace;
+- a `client_billing_address` that is `""`, `{}`, or has `line1`, `city` and `postal_code` all blank, whatever `state`, `line2` and `country` hold (forms often default those dropdowns).
+
+Once any of `line1`, `city` or `postal_code` is filled in, the address must be complete: `line1`, `city`, `state` and `postal_code` are all required, or the request is refused with a `422`. A value of only whitespace counts as missing. On a complete address, a blank `line2` or `country` is stored as `null`. `client_name` is always required and can't be blank.
+
+```
+curl -X POST "$BASE/api/v1/core/partner/invoices/" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "ref_id": "rc_7c2a91e4",
+    "external_invoice_ref": "BIO-2026-000123",
+    "client_email": "guest@example.com",
+    "client_name": "Jane Doe",
+    "external_client_ref": "patient_5567"
+  }'
+```
+
+**Response `201`** (`InvoiceResponse`, abridged; the full shape is in [§6.3](#reading-invoices)):
+
+```
+{
+  "invoice_id": "3f2a1c4e-9b7d-4a2f-8c1e-0d6a5b4c3e21",
+  "invoice_public_id": "inv_3Kp9...",
+  "status": "open",
+  "amount": "2050.00",
+  "currency": "USD",
+  "external_invoice_ref": "BIO-2026-000123",
+  "external_client_ref": "patient_5567",
+  "pay_url": "https://payment.onfirehealth.com/pay/inv_3Kp9...",
+  "created_at": "2026-06-24T17:00:00Z"
+}
+```
+
+Onfire sends the email, you can store the `pay_url` to show in the UI for user to manually send/resend. Use `pay_url` exactly as returned; don't build pay links yourself. Store `invoice_id` too: it's the key the retrieve endpoint takes. You receive an `invoice.open` webhook immediately, then `invoice.paid` once they pay.
+
+**Idempotency.** `external_invoice_ref` is unique per practitioner and Platform. Re-POSTing the same `ref` returns the existing invoice (same `invoice_public_id`) with **no** duplicate and **no** second event. Use a stable ref and retry safely. Another Platform connected to the same practitioner can use the same values without colliding.
+
+<a id="reading-invoices"></a>
+### 6.3 Reading invoices
+
+Outbound webhooks are the primary way invoice state reaches a Platform, but delivery is **at-least-once** and can be missed. These read endpoints let a Platform **reconcile or backfill** — poll for the current state, or look an invoice up by your own reference. They use the same `Authorization: Bearer <access_token>` credential as create.
+
+By default both are **scoped to the practitioner AND the calling Connected App**: you see only the invoices you created, whole, with full guest details. Add `?scope=all` to see **every** invoice of the practitioner, including those other Platforms or the partner portal created. `?scope=all` works only for a practitioner who has accepted the Partner Terms ([§1.1](#partner-terms)), and only on a connection they haven't revoked. Otherwise it's a `403` (below).
+
+#### List invoices — `GET /api/v1/core/partner/invoices/`
+
+| Query param | Type | Default | Notes |
+|---|---|---|---|
+| `scope` | `all` | — | Include every invoice of the practitioner, not only yours. |
+| `status` | invoice status | — | Filter by lifecycle status: `open`, `processing`, `paid`, `void`, `refunded`, `returned`. |
+| `external_invoice_ref` | string | — | Reconcile a single invoice by your own reference (exact match). |
+| `skip` | int | `0` | Pagination offset. |
+| `limit` | int | `100` | Page size, 1–200. |
+
+Results are newest-first, wrapped in a pagination envelope (item abridged):
+
+```
+curl -X GET "$BASE/api/v1/core/partner/invoices/?status=open&limit=50" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Accept: application/json"
+```
+
+```
+{
+  "invoices": [
+    {
+      "invoice_id": "3f2a1c4e-9b7d-4a2f-8c1e-0d6a5b4c3e21",
+      "invoice_public_id": "inv_9xKq…",
+      "partner_id": 7,
+      "member_id": null,
+      "status": "open",
+      "amount": "150.00",
+      "currency": "USD",
+      "client_name": "Jane Doe",
+      "client_email": "client@example.com",
+      "client_phone": "+14155550101",
+      "client_billing_address": {"line1": "1 Market St", "line2": null, "city": "San Francisco", "state": "CA", "postal_code": "94105", "country": "US"},
+      "external_client_ref": "patient_5567",
+      "external_invoice_ref": "your-ref-1",
+      "rate_card_ref": "HC-001",
+      "rate_card_name": "General Consultation",
+      "checkout_session": {"public_id": "cs_…", "status": "open", "payment_status": "unpaid", "expires_at": null, "success_url": null, "cancel_url": null},
+      "is_own": null,
+      "pay_url": "https://payment.onfirehealth.com/pay/inv_9xKq…",
+      "created_at": "2026-06-08T12:00:00Z",
+      "updated_at": "2026-06-08T12:00:00Z"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 50
+}
+```
+
+`checkout_session` summarizes the Checkout Session the invoice's payment runs in, and is `null` for an older invoice that has none.
+
+#### Retrieve one invoice — `GET /api/v1/core/partner/invoices/{invoice_id}`
+
+`{invoice_id}` is the Onfire UUID returned in the create response. If you only hold your own reference, use the list endpoint's `external_invoice_ref` filter instead. A `404` is returned for an unknown id — or one belonging to another partner or Connected App, since a cross-tenant read is indistinguishable from not-found. Add `?scope=all` to retrieve an invoice another app created. An id that isn't a UUID (an `inv_…` id, or your own reference) is a `422`: a bug in your code, not a missing invoice.
+
+```
+curl -X GET "$BASE/api/v1/core/partner/invoices/3f2a1c4e-9b7d-4a2f-8c1e-0d6a5b4c3e21" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Accept: application/json"
+```
+
+Returns a single invoice object — the same shape as an item in the list above. `POST` create response returns this same object shape too (including `rate_card_ref`), so you can persist the full record straight from create. The [error semantics (§9)](#errors) apply to these endpoints too (`401` ⇒ refresh/re-auth, `403` ⇒ scope/consent).
+
+#### Invoices you didn't create: `?scope=all`
+
+With `?scope=all`, every invoice carries `is_own` (without it, `is_own` is `null`):
+
+- **`is_own: true`**: you created it. The record is whole.
+- **`is_own: false`**: another Platform or the partner portal created it. It carries `client_name` and `client_email`. `client_phone`, `client_billing_address`, `member_id`, `invoice_public_id` and `pay_url` are present but `null`, and so are the `checkout_session` summary's `public_id`, `success_url` and `cancel_url`. Identify these invoices by `invoice_id`.
+
+```
+curl -X GET "$BASE/api/v1/core/partner/invoices/?scope=all" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Accept: application/json"
+```
+
+```
+{
+  "invoices": [
+    {
+      "invoice_id": "00000000-0000-4000-8000-0000000000a1",
+      "invoice_public_id": null,
+      "is_own": false,
+      "status": "paid",
+      "amount": "2050.00",
+      "currency": "USD",
+      "client_name": "Example Guest",
+      "client_email": "guest@example.com",
+      "client_phone": null,
+      "client_billing_address": null,
+      "member_id": null,
+      "pay_url": null,
+      "external_invoice_ref": "their-invoice-ref-0001",
+      "rate_card_ref": "rc_fixture01",
+      "created_at": "2026-06-29T17:50:00Z"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "page_size": 100
+}
+```
+
+Two things to watch:
+
+- **Reconcile your own invoices with the default scope.** Under `?scope=all`, an `external_invoice_ref` filter can also match another app's invoice that happens to use the same reference. References are unique only within your app.
+- **A `403` on `?scope=all` for a practitioner who hasn't accepted isn't an error to retry.** Fall back to the invoices you created. If it helps your users, let the practitioner know they can accept the Partner Terms in the Onfire partner portal.
+
+<a id="checkout-sessions"></a>
+### 6.4 Checkout Sessions — `POST /api/v1/core/partner/checkout-sessions`
+
+A hosted payment page for one charge. If you already integrate Stripe Checkout, this is the same loop: create a Checkout Session server-side when the payer is ready, send them to its URL, and when they land back on your `success_url` retrieve the session and record the payment. Onfire does **not** email a pay link for this path — you send the payer to `payer_url`.
+
+Unlike the invoice routes, this path has **no trailing slash**.
+
+#### Create
+
+| Field | Type | Required | Notes |
+|---|---|---|---|
+| `items` | array | yes | **Exactly one** item, priced from the practitioner's rate card. Each item is `ref_id` (the rate card's string `ref_id` from §6.1) and `quantity`. There is no inline price. Sending `amount` or any unknown key is a `422`. `quantity` must be `1`, which is the default. Above 1 is a `422`: `subscription_quantity_not_one` for a subscription rate card ([§6.1](#subscription-rate-cards)), `quantity_must_be_one` for any other. The payer signs up for the subscription on the hosted page. |
+| `client_reference_id` | string | no | Your booking or order id. When present, it makes create **idempotent**: the same body again returns `200` with the same session; a different body under the same key is `409`. |
+| `client` | object | no | The guest, if you know them: `name`, `email`, `phone`, all optional. |
+| `success_url` | string (URL) | no | Must be `https://`. Your own query string is preserved. See the redirect below. |
+| `cancel_url` | string (URL) | no | Must be `https://`. A plain link: nothing is appended, and the session stays `open`. |
+| `metadata` | object | no | JSON, at most 2 KB. Echoed back verbatim on create, on retrieve, and on `checkout_session.*` webhooks. Never shown to the payer. Once the practitioner accepts the Partner Terms, it reaches every app they have connected: no clinical or health information ([§1.1](#partner-terms)). |
+| `expires_at` | timestamp | no | 30 minutes to 30 days ahead. Default is 7 days. |
+
+```
+curl -X POST "$BASE/api/v1/core/partner/checkout-sessions" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1}],
+    "client_reference_id": "booking-123",
+    "client": {"name": "Jane Doe", "email": "guest@example.com"},
+    "success_url": "https://app.example.com/selfbooking/123?client=abc",
+    "cancel_url": "https://app.example.com/selfbooking/123",
+    "metadata": {"event_template_id": "123"}
+  }'
+```
+
+**Response `201`** (abridged). It carries `id` (UUID), `public_id` (`cs_…`), `payer_url` (send the payer here), `amount`, `currency`, `status: open`, `payment_status: unpaid`, and everything you authored. `amount` is the In Full total off the rate card, as a decimal string.
+
+```
+{
+  "id": "6d5f1a2b-3c4d-5e6f-7081-92a3b4c5d6e7",
+  "public_id": "cs_MOqbx9zX…",
+  "payer_url": "https://payment.onfirehealth.com/checkout/cs_MOqbx9zX…",
+  "amount": "2050.00",
+  "currency": "USD",
+  "status": "open",
+  "payment_status": "unpaid",
+  "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1, "position": 0}],
+  "client_reference_id": "booking-123",
+  "client": {"name": "Jane Doe", "email": "guest@example.com", "phone": null},
+  "success_url": "https://app.example.com/selfbooking/123?client=abc",
+  "cancel_url": "https://app.example.com/selfbooking/123",
+  "metadata": {"event_template_id": "123"},
+  "expires_at": "2026-07-01T17:00:00Z",
+  "completed_at": null
+}
+```
+
+An identical retry — same `client_reference_id` and the same body — returns `200` with that same session. A different body under the same `client_reference_id` is `409`, and that includes a recalculated `expires_at` or new `metadata`: build the body once and resend it as is. There is **no list endpoint**. Keep your own `client_reference_id` → `public_id` mapping from this response if you need to find sessions later.
+
+#### The redirect back
+
+On completion the hosted page offers the payer a **Return** button to your `success_url` with `checkout_session_id=<public_id>` appended — for example `https://app.example.com/selfbooking/123?client=abc&checkout_session_id=cs_MOqbx9zX…`. Two differences from Stripe are worth designing for:
+
+- **It is a button, not an automatic redirect.** A payer who closes the tab never arrives. Treat the redirect as the UX return path, and the `checkout_session.payment_paid` / `checkout_session.payment_processing` webhooks as the record of truth.
+- **There is no `{CHECKOUT_SESSION_ID}` template.** The parameter is always appended under that fixed name. A literal placeholder in your URL passes through untouched.
+
+#### Retrieve — `GET /api/v1/core/partner/checkout-sessions/{id}`
+
+`{id}` is **either** the UUID from the create response **or** the `cs_…` `public_id` that arrives on the redirect, so you can retrieve straight off the redirect without keeping a map. Unknown, cross-tenant, and malformed ids are all the same `404`.
+
+```
+# {id} is the UUID from create, or the cs_… public_id from the redirect
+curl -X GET "$BASE/api/v1/core/partner/checkout-sessions/cs_MOqbx9zX" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Accept: application/json"
+```
+
+The body carries `status` (`open` → `complete` / `expired` / `cancelled`), `payment_status` (`unpaid` → `processing` → `paid`), `amount` / `currency`, `completed_at`, `items`, `client_reference_id`, `client`, `metadata`, and the URLs you authored. Card in full goes to `paid` synchronously; bank transfers sit in `processing` until they settle. Record the payment when `status` is `complete`, and treat `payment_status` of `processing` as pending settlement. `payment_status` can also be `no_payment_required`: the session completed with nothing charged, and no payment event follows. The [error semantics (§9)](#errors) apply here too.
+
+**A Checkout Session another app created.** You can retrieve it by its `id` (which its webhooks give you once the practitioner has accepted the Partner Terms). `client.name` and `client.email` reach every app the practitioner has connected. `client.phone` goes only to the app that created the session, whether or not the practitioner has accepted. So do the hosted page (`public_id`, `payer_url`), the redirect URLs, and, until the practitioner accepts, the agreements: on another app's Checkout Session they're `null` (agreements `[]`).
+
+<a id="webhooks"></a>
+## 7. Webhooks
+
+Onfire delivers `invoice.*` and `checkout_session.*` events for **all** your connected practitioners to the single endpoint registered for your Connected App. Route each event by `partner_public_id`.
+
+By default you receive events for the records you created. Once a practitioner accepts the Partner Terms, you also receive events for their records that other Platforms or the partner portal created, starting once Onfire has seen your app act for that practitioner: a record you created, or any API call with their token (calling `/me` right after consent, [§5](#resolve-practitioner), is enough). [Tell your records from others'](#yours-or-others) before you act on an event.
+
+### 7.1 Register your endpoint
+
+Your platform-wide webhook endpoint (the single endpoint that receives every connected practitioner's `invoice.*` and `checkout_session.*` events for your Connected App) is **provisioned by Onfire**, not self-service — it's tied to your `client_id`, and setting it up requires access Platforms don't have. Send your receiver URL to [partner@onfirehealth.com](mailto:partner@onfirehealth.com) (the same contact as [onboarding, §3](#onboarding)) and we'll register it and send you the signing secret `whsec_…` (store it securely). Reach out to the same address to rotate the secret, disable/re-add the endpoint, or request a test delivery.
+
+**Subscribe to other events by name.** An endpoint receives `invoice.*` by default. Every other event in [§7.2](#event-types) is opt-in by name. If you use Checkout Sessions, ask for at least `checkout_session.payment_processing` and `checkout_session.payment_paid` when you send your URL.
+
+**Register before you create.** Until your endpoint is registered, events for what you create go to the practitioner's own endpoint, if they have one, and not to you. Get yours registered before creating anything for a real practitioner.
+
+**Note.** `Settings → Developer` in the partner portal (`https://partner.onfirehealth.com/settings/developer`) is a **different, practitioner-level** self-service page — it lets an individual practitioner register a webhook endpoint scoped to their own account only. It is **not** the platform-wide endpoint described here, and registering there will not receive events for the practitioners connected through your Connected App.
+
+<a id="event-types"></a>
+### 7.2 Event types
+
+| Event | When |
+|---|---|
+| `invoice.open` | Invoice created; awaiting payment. |
+| `invoice.processing` | Payment initiated (e.g. ACH in flight). |
+| `invoice.paid` | Payment settled. |
+| `invoice.voided` | Invoice voided. |
+| `invoice.refunded` | Payment refunded. |
+| `invoice.returned` | Payment was returned (e.g. an ACH transaction reversed after it had settled). |
+| `checkout_session.payment_processing` | A Checkout Session bank transfer has been initiated and is pending settlement. The record of truth for that payment — the `success_url` return is only the UX path ([§6.4](#checkout-sessions)). |
+| `checkout_session.payment_paid` | A Checkout Session payment has settled. Card in full lands here synchronously; a bank transfer arrives here after `payment_processing`. |
+| `webhook.ping` | Connectivity test sent when the endpoint is registered. Carries no invoice. |
+
+Onfire also sends these, each opt-in by name. They aren't needed for a payment flow.
+
+| Event | When |
+|---|---|
+| `checkout_session.completed` | The guest completed the Checkout Session. |
+| `checkout_session.expired` | The Checkout Session expired unpaid. |
+| `checkout_session.cancelled` | The Checkout Session was cancelled. |
+| `checkout_session.payment_failed` | A payment attempt failed. |
+| `checkout_session.agreement_accepted` | The guest accepted one of the practitioner's agreements. `agreement` says which. |
+| `subscription.enrolled` | A subscription began: its Checkout Session completed. |
+| `subscription.renewed` | A renewal was paid. |
+| `subscription.renewal_failed` | A renewal attempt failed. Sent for each attempt. |
+| `subscription.lapsed` | The subscription ended unpaid. `lapse_cause` says why. |
+| `subscription.cancelled` | The subscription was cancelled. `cancelled_via` says by whom. |
+
+`subscription.*` events go only to the app whose Checkout Session started the subscription, and carry no guest details. `data.subscription.interval` is `month` or `year`: how often the subscription renews, and so whether `amount` is a month's price or a year's. The partner API reference (`openapi.json`) has every event's payload.
+
+**Unknown event types.** Onfire may add event types, and new families are opt-in by name. Store and acknowledge an event type you don't recognise, and don't act on it. Never return non-2xx for one: that only causes retries.
+
+<a id="payload"></a>
+### 7.3 Payload
+
+A versioned, Stripe-style envelope. PHI-minimal — correlation ids + money/status, and the guest's contact details once the practitioner has accepted the Partner Terms. Invoice events use `data.invoice`. Checkout Session events use `data.checkout_session`, and echo the `metadata` you authored verbatim. Route either family by `partner_public_id`.
+
+```
+{
+  "id": "evt_b6b96615cb3d4172a5855ee92cf42d36",
+  "type": "invoice.paid",
+  "api_version": "2026-06-01",
+  "created": 1782755598,
+  "data": {
+    "invoice": {
+      "partner_public_id": "prt_9f1c3a7b8d2e4f60a1b2c3d4e5f60718",
+      "invoice_public_id": "inv_3Kp9...",
+      "status": "paid",
+      "external_invoice_ref": "BIO-2026-000123",
+      "external_client_ref": "patient_5567",
+      "amount": "2050.00",
+      "currency": "USD",
+      "ref_id": "rc_7c2a91e4",
+      "payment_reference": "pay_…"
+    }
+  }
+}
+```
+
+```
+{
+  "id": "evt_c7c07726dc4e5283b6966ff03d053e47",
+  "type": "checkout_session.payment_paid",
+  "api_version": "2026-06-01",
+  "created": 1782755598,
+  "data": {
+    "checkout_session": {
+      "id": "6d5f1a2b-3c4d-5e6f-7081-92a3b4c5d6e7",
+      "public_id": "cs_MOqbx9zX…",
+      "partner_public_id": "prt_9f1c3a7b8d2e4f60a1b2c3d4e5f60718",
+      "status": "complete",
+      "payment_status": "paid",
+      "created_via": "oauth",
+      "client_reference_id": "booking-123",
+      "invoice_public_id": null,
+      "amount": "2050.00",
+      "currency": "USD",
+      "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1}],
+      "expires_at": "2026-06-25T17:00:00+00:00",
+      "completed_at": "2026-06-24T18:00:00+00:00",
+      "metadata": {"event_template_id": "123"},
+      "payer": {"client_email_matched": true}
+    }
+  }
+}
+```
+
+A few details of the bodies:
+
+- **Timestamps** inside `checkout_session` are ISO 8601 with `+00:00`. Use a parser that accepts both that and `Z`.
+- **Non-ASCII characters are escaped** (`café` arrives as `caf\u00e9`). This only matters if you re-serialize before verifying, which is wrong anyway ([§7.4](#signature)).
+- **`payer.client_email_matched`** is on every `checkout_session.*` event. `true`: the guest you named and the paying member have the same email. `false`: they differ; review before you treat the booking as the guest's. `null`: no answer (no guest email was given, or no member is bound yet). Only the boolean is sent, never either email.
+- **Field values can grow.** `payment_status` can also be `no_payment_required` ([§6.4](#checkout-sessions)). Don't assume a field holds only the values listed here.
+
+#### The `client` block
+
+Once the practitioner has accepted the Partner Terms, each `invoice.*` and `checkout_session.*` payload gains a `client` object. `data.invoice.client` is `{name, email, phone, billing_address}`, and `data.checkout_session.client` is `{name, email, phone}`. On records you created, it's the whole guest as you supplied it, with `null` for a phone or address you didn't send. On anything else, `phone` and `billing_address` are `null`.
+
+```
+"invoice": {
+  "partner_public_id": "prt_9f1c3a7b8d2e4f60a1b2c3d4e5f60718",
+  "invoice_public_id": "inv_3Kp9...",
+  "status": "paid",
+  "external_invoice_ref": "BIO-2026-000123",
+  "external_client_ref": "patient_5567",
+  "amount": "2050.00",
+  "currency": "USD",
+  "ref_id": "rc_7c2a91e4",
+  "payment_reference": "pay_…",
+  "client": {
+    "name": "Jane Doe",
+    "email": "guest@example.com",
+    "phone": "+14155550101",
+    "billing_address": {"line1": "1 Market St", "line2": null, "city": "San Francisco",
+                        "state": "CA", "postal_code": "94105", "country": "US"}
+  }
+}
+```
+
+**`client` is absent, not `null`, for a practitioner who hasn't accepted.** Its presence is the signal that they have. Inside it, a field your app may not see is `null`. Treat everything in it as personal data ([§1.1](#partner-terms)), including in the raw bodies you store.
+
+<a id="yours-or-others"></a>
+#### Tell your records from others'
+
+An event for a record you didn't create arrives at the same endpoint as your own, and it carries **the other app's** references: its `external_invoice_ref`, `external_client_ref` and `client_reference_id`. Those can equal values you use. If your receiver matches events on your own reference alone, another app's `invoice.paid` could mark one of *your* invoices paid.
+
+The sign is a `null` id:
+
+| Event | Yours | Another app's | Key another app's record on |
+|---|---|---|---|
+| `invoice.*` | `invoice_public_id` set | `invoice_public_id: null`, and `invoice_id` (UUID) present | `invoice_id` |
+| `checkout_session.*` | `public_id` set | `public_id: null` and `invoice_public_id: null` | `id` |
+
+```
+"invoice": {
+  "partner_public_id": "prt_9f1c3a7b8d2e4f60a1b2c3d4e5f60718",
+  "invoice_public_id": null,
+  "invoice_id": "00000000-0000-4000-8000-0000000000a1",
+  "status": "paid",
+  "external_invoice_ref": "their-invoice-ref-0001",
+  "external_client_ref": "their-client-ref-0001",
+  "amount": "2050.00",
+  "currency": "USD",
+  "ref_id": "rc_7c2a91e4",
+  "payment_reference": "pay_…",
+  "client": {"name": "Jane Doe", "email": "guest@example.com", "phone": null, "billing_address": null}
+}
+```
+
+Store these events like any other ([§7.5](#delivery)): your events table is your history, even if your product doesn't use other apps' records yet.
+
+<a id="signature"></a>
+### 7.4 Verifying the signature (required)
+
+Every delivery includes:
+
+```
+X-Onfire-Webhook-Signature: t=<unix_timestamp>,v1=<hex_hmac_sha256>
+```
+
+The signed payload is `"{t}." + <raw_request_body>`, HMAC-SHA256 with your endpoint's signing secret. **Verify over the raw body** (before any JSON re-serialization), use a constant-time compare, and reject stale timestamps.
+
+Reject a delivery whose `t` is more than 300 seconds from your clock, earlier or later, and keep your server's clock synced (NTP). Every attempt, retries included, is signed when it's sent, so a legitimate retry is never stale.
+
+```
+const crypto = require("crypto");
+
+function verifyOnfireWebhook(rawBody, header, secret, toleranceSec = 300) {
+  if (typeof header !== "string") return false; // no signature header
+  const parts = Object.fromEntries(header.split(",").map((p) => p.split("=")));
+  const t = Number(parts.t);
+  if (!t || Math.abs(Date.now() / 1000 - t) > toleranceSec) return false; // replay guard
+  const expected = crypto
+    .createHmac("sha256", secret)
+    .update(`${t}.`)
+    .update(rawBody) // Buffer/string of the exact bytes received
+    .digest("hex");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(parts.v1 || "");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// Express: capture the raw body for this route
+app.post("/api/webhooks/onfire", express.raw({ type: "application/json" }), (req, res) => {
+  if (!verifyOnfireWebhook(req.body, req.get("X-Onfire-Webhook-Signature"), process.env.ONFIRE_WEBHOOK_SIGNING_SECRET)) {
+    return res.status(401).end();
+  }
+  const event = JSON.parse(req.body.toString("utf8"));
+  // ... handle event.type
+  // route by event.data.invoice.partner_public_id
+  //   or event.data.checkout_session.partner_public_id,
+  // then check whether the record is yours (§7.3)
+  res.status(200).end(); // ack fast
+});
+```
+
+**A separate credential from OAuth.** Outbound webhooks do **not** use the OAuth access token — they are HMAC-SHA256 signed with a **per-endpoint signing secret**. That secret **does not expire** and has **no refresh flow**. To rotate it, email [partner@onfirehealth.com](mailto:partner@onfirehealth.com) ([§7.1](#webhooks)), then reconfigure your receiver with the new secret. Accept both secrets during the switch — a delivery is valid if either verifies — then drop the old one.
+
+<a id="delivery"></a>
+### 7.5 Delivery semantics
+
+- **Acknowledge with `2xx`** within ~10s. Any non-2xx (or a timeout) is a failed attempt.
+- **No redirects.** Onfire does **not** follow `3xx` — a redirect counts as failure. Your receiver must serve the POST directly, with **no** auth wall, bot-gate, or interstitial in front of it.
+- **Retries.** Up to 7 attempts. The waits between them are `1m, 5m, 30m, 2h, 6h, 24h` (±10% jitter), so the last attempt comes about 32½ hours after the first. Then the event is dead-lettered.
+- **Persist before you acknowledge.** There is no endpoint to fetch past events, so your own events table is your event history. Commit each event before returning `2xx`; if the commit fails, return `5xx` so Onfire retries.
+- **Idempotency & ordering.** Dedupe on the envelope `id` (events may be redelivered). Don't assume strict ordering; reconcile invoices on `status` + `external_invoice_ref` (or `invoice_id` for another app's), and Checkout Sessions on `status` / `payment_status` + `public_id` or `client_reference_id` (or `id` for another app's).
+- **Revoking stops delivery.** When a practitioner who has accepted the Partner Terms disconnects your app, you stop receiving their events at once, and queued deliveries that carry a `client` block are cancelled. A delivery queued before they accepted has no `client` and can still arrive.
+
+<a id="flow"></a>
+## 8. End-to-end flow
+
+```
+Invoice
+1. (once per practitioner) OAuth consent → store access + refresh tokens
+2. GET /meta/partners/me → store partner_public_id
+3. GET /meta/partner-rate-cards/ → show offerings (ref_id, price)
+4. POST /core/partner/invoices/ → 201 + pay_url; guest pays on Onfire
+5. Receive invoice.open, then invoice.paid at your webhook endpoint
+6. Verify signature → route by partner_public_id → yours or another app's? (§7.3)
+   → reconcile by external_invoice_ref (yours) or invoice_id (another app's)
+
+Checkout Session
+1–3. Same connection, practitioner, and rate card
+4. POST /core/partner/checkout-sessions → 201 + payer_url; send the payer there
+5. Payer may return to success_url with ?checkout_session_id=cs_… (a button, not an automatic redirect)
+6. Record payment from checkout_session.payment_paid or checkout_session.payment_processing
+7. GET /core/partner/checkout-sessions/{id} to confirm; record when status is complete
+
+Every invoice of the practitioner (once they accept the Partner Terms)
+1. GET /core/partner/invoices/?scope=all → every invoice, is_own on each
+2. 403 → they haven't accepted; use your own invoices (default scope)
+```
+
+<a id="errors"></a>
+## 9. Errors
+
+| Status | Meaning |
+|---|---|
+| `400` | A bad rate-card list parameter: `type_filter` or `sort_by` ([§6.1](#apis)). |
+| `401` | Missing, invalid or expired access token. Refresh only an expired one; any other `401` is fixed in the request or the environment — see the OAuth semantics below. |
+| `403` | Insufficient `payment-connection` scope, an endpoint Platforms can't call, the practice's plan or account (`requires_standard`, `partner_unavailable`), or `?scope=all` for a practitioner who has disconnected your app. **Don't retry** — see below. |
+| `404` | Rate card `ref_id` not found (or not active) for this practitioner, an invoice or Checkout Session id that is unknown or cross-tenant, or a malformed Checkout Session id. |
+| `409` | Conflict. For a Checkout Session, the same `client_reference_id` was sent with a different body. |
+| `422` | Validation error (missing/invalid fields), including an invoice id that isn't a UUID, or a partly filled billing address ([§6.2](#create-invoice)). |
+| `429` | Rate limited ([§10](#rate-limits)). |
+
+Error bodies are JSON: `{ "detail": "<message>" }`, except a `429`'s, which is `{ "error": "<message>" }` ([§10](#rate-limits)). A few `detail`s are objects with a `code`, below. The partner docs' error reference lists every error, by endpoint.
+
+### 9.1 OAuth error semantics
+
+Because Onfire only validates the token, auth failures map to a small set of precise `detail` messages. Each has a specific correct response:
+
+| HTTP | `detail` | What it means | What to do |
+|---|---|---|---|
+| `401` | `OAuth access token expired` | The access token's `exp` has passed. | **Refresh** the access token and retry the request once. |
+| `401` | `Invalid or expired Stytch session` / `Missing authentication…` | No usable credential — missing or garbled token, or a non–Connected-App token. | **Fix the header.** Send `Authorization: Bearer <access_token>`: the access token, not the refresh token or the code. Don't refresh or re-consent. |
+| `401` | `Malformed Connected App access token` | The header holds something other than the practitioner's access token, or a truncated one. | **Fix the header.** Don't refresh or re-consent. |
+| `401` | `Connected App access tokens are not accepted as a session` | Most often, a token from the other environment. It is also the answer when Onfire has disabled your app or suspended the connection. | **Check** that the Token URL and the API base are for the same environment ([§2](#environments)). Don't refresh or re-consent; if they match, contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com). |
+| `403` | `Insufficient scope: payment-connection required` | The token is valid but lacks the `payment-connection` scope. | **Do not retry.** Fix the grant — the practitioner must consent with the right scope. |
+| `403` | `Connected App tokens cannot call this endpoint` | The endpoint isn't available to Platforms. | **Do not retry** or re-consent. |
+| `403` | `{"code": "requires_standard", …}` | The practice is on the Free plan, and your app isn't a registered Platform. Registered Platforms are never refused this way. | **Do not retry** or re-consent. The token is fine; the practitioner upgrades to Standard. |
+| `403` | `{"code": "partner_unavailable", …}` | On invoice or Checkout Session create: the practice can't take payments (not approved, or archived). | **Do not retry.** The practitioner contacts Onfire. |
+| `403` | `Unable to resolve partner from token` (wording varies by endpoint) | The token's organization isn't linked to an Onfire practice. | **Do not retry.** Contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com). |
+| `403` | `The practitioner revoked this Connected App; they must connect it again` | `?scope=all` with a token issued before the practitioner disconnected your app. | **Do not retry.** The practitioner must connect your app again, which issues a new token. |
+
+**Rule of thumb:** `401` `OAuth access token expired` ⇒ refresh and retry once; any other `401` ⇒ fix the header or the environment, without refreshing or re-consenting; `403` ⇒ scope/consent problem (fix the grant, don't retry). If the refresh fails, or the retry gets a second `401`, the connection needs the practitioner to consent again; never loop. All `401` responses include a `WWW-Authenticate: Bearer` header.
+
+<a id="rate-limits"></a>
+## 10. Rate limits
+
+Two limits apply, and a call must stay within both. On `429`, back off and retry.
+
+| Limit | Budget | Applies to | Counted |
+|---|---|---|---|
+| **Per IP address** | 100 requests a minute on each endpoint | Every endpoint | Before your token is checked, so refused calls count too |
+| **Per connection** | 120 requests a minute for one practitioner's token | List rate cards, every invoice call, and both Checkout Session calls | Once your token is accepted |
+
+**Every practitioner you call for from the same IP address shares the per-IP budget.** A Platform with many practitioners reaches it before any one connection's limit, so spread your calls out, learn about payments from webhooks ([§7](#webhooks)) rather than by polling, and reconcile in pages with the list endpoints ([§6.3](#reading-invoices)) rather than one invoice at a time.
+
+A `429`'s body is `{ "error": "Rate limit exceeded: 100 per 1 minute" }` (the budget it names varies), not the `{ "detail": … }` of other errors. If you expect high burst volume, contact Onfire.
+
+<a id="versioning"></a>
+## 11. Versioning
+
+The webhook envelope carries `api_version` (currently `2026-06-01`). Additive fields may be introduced without a version bump — **ignore unknown fields** and don't assume field order. Breaking changes ship under a new `api_version`. The Partner Terms changes (the `client` block, `?scope=all`, `is_own`, and events for other apps' records) are additive, under `2026-06-01`.
+
+<a id="support"></a>
+## 12. Support
+
+Reach out to your Onfire contact, or [partner@onfirehealth.com](mailto:partner@onfirehealth.com), for credentials, sandbox access, or to update your redirect URI or webhook URL. If you build with an AI coding agent, ask your Onfire contact for the Onfire partner integration skill (version 0.3.0 or later).
+
+[← Back to Developers](https://onfirehealth.com/developers)

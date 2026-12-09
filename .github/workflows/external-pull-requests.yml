@@ -1,0 +1,23 @@
+name: external pull requests
+
+# CONTRIBUTING.md: issues are accepted, pull requests are not, for now. A pull request from a
+# fork is closed with a pointer to the issue tracker. This workflow never checks out or runs the
+# pull request's code, so pull_request_target is safe here.
+on:
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  close:
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh pr close "$PR" --repo "$REPO" --comment "Thank you for this. For now we accept issues, not pull requests (see CONTRIBUTING.md). Please open an issue describing the change, and link this pull request from it so we can see what you proposed."

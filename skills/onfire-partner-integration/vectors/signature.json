@@ -1,0 +1,212 @@
+{
+  "description": "Onfire webhook signature verification vectors. Header: X-Onfire-Webhook-Signature = t=<unix seconds>,v1=<lowercase hex HMAC-SHA256>. Signed payload: '<t>.' followed by the raw request body bytes. Compare in constant time. Reject when |now - t| > tolerance_seconds. Check order: parse the header (malformed_header), then the timestamp (timestamp_outside_tolerance), then the HMAC (signature_mismatch).",
+  "api_version": "2026-06-01",
+  "tolerance_seconds": 300,
+  "reasons": [
+    "ok",
+    "malformed_header",
+    "timestamp_outside_tolerance",
+    "signature_mismatch"
+  ],
+  "cases": [
+    {
+      "name": "valid",
+      "description": "A delivery exactly as sent.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "valid_at_tolerance_edge",
+      "description": "Received exactly 300s after it was signed.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755898,
+      "expected": {
+        "valid": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "stale_timestamp",
+      "description": "Received 301s after it was signed: reject, even though the HMAC is good.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755899,
+      "expected": {
+        "valid": false,
+        "reason": "timestamp_outside_tolerance"
+      }
+    },
+    {
+      "name": "future_timestamp",
+      "description": "Signed 301s in the receiver's future: reject.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755297,
+      "expected": {
+        "valid": false,
+        "reason": "timestamp_outside_tolerance"
+      }
+    },
+    {
+      "name": "tampered_body",
+      "description": "One byte of the amount changed after signing.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MS4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "signature_mismatch"
+      }
+    },
+    {
+      "name": "reserialized_body",
+      "description": "The same JSON, re-serialized with indentation. Verify the raw bytes, never parsed-then-dumped JSON.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "ewogICJpZCI6ICJldnRfNTYyNWMyNDM3NGFkYmQyMmU2ZGNjMmYzMTQyYWRjNGQiLAogICJ0eXBlIjogImludm9pY2UucGFpZCIsCiAgImFwaV92ZXJzaW9uIjogIjIwMjYtMDYtMDEiLAogICJjcmVhdGVkIjogMTc4Mjc1NTU5OCwKICAiZGF0YSI6IHsKICAgICJpbnZvaWNlIjogewogICAgICAicGFydG5lcl9wdWJsaWNfaWQiOiAicHJ0X2ZpeHR1cmUwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMSIsCiAgICAgICJpbnZvaWNlX3B1YmxpY19pZCI6ICJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwKICAgICAgInN0YXR1cyI6ICJwYWlkIiwKICAgICAgImV4dGVybmFsX2ludm9pY2VfcmVmIjogInlvdXItaW52b2ljZS1yZWYtMDAwMSIsCiAgICAgICJleHRlcm5hbF9jbGllbnRfcmVmIjogInlvdXItY2xpZW50LXJlZi0wMDAxIiwKICAgICAgImFtb3VudCI6ICIyMDUwLjAwIiwKICAgICAgImN1cnJlbmN5IjogIlVTRCIsCiAgICAgICJyZWZfaWQiOiAicmNfZml4dHVyZTAxIiwKICAgICAgInBheW1lbnRfcmVmZXJlbmNlIjogInBheV9maXh0dXJlMDAwMDAwMDAwMDAwMDAwMSIsCiAgICAgICJjbGllbnQiOiB7CiAgICAgICAgIm5hbWUiOiAiRXhhbXBsZSBHdWVzdCIsCiAgICAgICAgImVtYWlsIjogImd1ZXN0QGV4YW1wbGUuY29tIiwKICAgICAgICAicGhvbmUiOiAiKzE1NTU1NTUwMTAwIiwKICAgICAgICAiYmlsbGluZ19hZGRyZXNzIjogewogICAgICAgICAgImxpbmUxIjogIjEgRXhhbXBsZSBTdHJlZXQiLAogICAgICAgICAgImxpbmUyIjogbnVsbCwKICAgICAgICAgICJjaXR5IjogIlNwcmluZ2ZpZWxkIiwKICAgICAgICAgICJzdGF0ZSI6ICJDQSIsCiAgICAgICAgICAicG9zdGFsX2NvZGUiOiAiOTAwMDAiLAogICAgICAgICAgImNvdW50cnkiOiAiVVMiCiAgICAgICAgfQogICAgICB9CiAgICB9CiAgfQp9",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "signature_mismatch"
+      }
+    },
+    {
+      "name": "wrong_secret",
+      "description": "The right delivery checked with a different endpoint's secret.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret_rotated",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "signature_mismatch"
+      }
+    },
+    {
+      "name": "signature_from_another_body",
+      "description": "A valid header lifted from a different delivery.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=b600286ef9fe2ddd3cd7383c37a5450b870e9d98bfb387e0ca94100302482930",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "signature_mismatch"
+      }
+    },
+    {
+      "name": "unknown_scheme_ignored",
+      "description": "An extra scheme beside v1 is ignored; v1 decides.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4,v0=deadbeef",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": true,
+        "reason": "ok"
+      }
+    },
+    {
+      "name": "missing_v1",
+      "description": "Timestamp only.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "malformed_header"
+      }
+    },
+    {
+      "name": "missing_timestamp",
+      "description": "Signature only.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "malformed_header"
+      }
+    },
+    {
+      "name": "non_numeric_timestamp",
+      "description": "t is not an integer.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=abc,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "malformed_header"
+      }
+    },
+    {
+      "name": "garbage_header",
+      "description": "Not a t=\u2026,v1=\u2026 header at all.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "garbage",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "malformed_header"
+      }
+    },
+    {
+      "name": "empty_header",
+      "description": "Header present but empty.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "malformed_header"
+      }
+    },
+    {
+      "name": "space_after_comma",
+      "description": "Onfire never sends whitespace in the header; treat it as malformed, as the server and the guide's sample both do.",
+      "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+      "header": "t=1782755598, v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+      "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+      "now": 1782755598,
+      "expected": {
+        "valid": false,
+        "reason": "malformed_header"
+      }
+    }
+  ],
+  "dedupe": {
+    "description": "Delivery is at-least-once: the same event can arrive more than once, with a new t and signature each time. Both deliveries below verify; process the event once, keyed on the envelope id.",
+    "deliveries": [
+      {
+        "header": "t=1782755598,v1=8427a32af287ef2362776e4dd39a4f91c86a8adddee69d1d337b17968f7d09a4",
+        "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+        "now": 1782755598
+      },
+      {
+        "header": "t=1782759198,v1=fa6b26f395ace2294d23677a78837c04163f7adede8086918d19e5e34b97df90",
+        "body_base64": "eyJpZCI6ImV2dF81NjI1YzI0Mzc0YWRiZDIyZTZkY2MyZjMxNDJhZGM0ZCIsInR5cGUiOiJpbnZvaWNlLnBhaWQiLCJhcGlfdmVyc2lvbiI6IjIwMjYtMDYtMDEiLCJjcmVhdGVkIjoxNzgyNzU1NTk4LCJkYXRhIjp7Imludm9pY2UiOnsicGFydG5lcl9wdWJsaWNfaWQiOiJwcnRfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaW52b2ljZV9wdWJsaWNfaWQiOiJpbnZfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwic3RhdHVzIjoicGFpZCIsImV4dGVybmFsX2ludm9pY2VfcmVmIjoieW91ci1pbnZvaWNlLXJlZi0wMDAxIiwiZXh0ZXJuYWxfY2xpZW50X3JlZiI6InlvdXItY2xpZW50LXJlZi0wMDAxIiwiYW1vdW50IjoiMjA1MC4wMCIsImN1cnJlbmN5IjoiVVNEIiwicmVmX2lkIjoicmNfZml4dHVyZTAxIiwicGF5bWVudF9yZWZlcmVuY2UiOiJwYXlfZml4dHVyZTAwMDAwMDAwMDAwMDAwMDEiLCJjbGllbnQiOnsibmFtZSI6IkV4YW1wbGUgR3Vlc3QiLCJlbWFpbCI6Imd1ZXN0QGV4YW1wbGUuY29tIiwicGhvbmUiOiIrMTU1NTU1NTAxMDAiLCJiaWxsaW5nX2FkZHJlc3MiOnsibGluZTEiOiIxIEV4YW1wbGUgU3RyZWV0IiwibGluZTIiOm51bGwsImNpdHkiOiJTcHJpbmdmaWVsZCIsInN0YXRlIjoiQ0EiLCJwb3N0YWxfY29kZSI6IjkwMDAwIiwiY291bnRyeSI6IlVTIn19fX19",
+        "now": 1782759198
+      }
+    ],
+    "secret": "whsec_onfire_TEST_fixtures_only_never_a_real_endpoint_secret",
+    "expected_processed_event_ids": [
+      "evt_5625c24374adbd22e6dcc2f3142adc4d"
+    ]
+  }
+}
