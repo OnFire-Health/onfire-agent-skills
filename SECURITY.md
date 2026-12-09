@@ -2,8 +2,7 @@
 
 ## Reporting a vulnerability
 
-Email **partner@onfirehealth.com** with "Security" in the subject. Please don't open a public
-issue. Include what you found, how to reproduce it, and how to reach you. We'll acknowledge your
+Email **security@onfirehealth.com**. Please don't open a public issue. Include what you found, how to reproduce it, and how to reach you. We'll acknowledge your
 report and keep you updated while we look into it.
 
 This covers the skills in this repository, and anything in them that would lead an integration
