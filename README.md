@@ -41,6 +41,11 @@ server and arrive here by pull request. Don't edit them by hand: the fixtures ar
 - **Your integration, credentials or account:** partner@onfirehealth.com.
 - **A security issue:** see [`SECURITY.md`](SECURITY.md). Please don't open a public issue.
 
+## Releases
+
+Each skill is released by a git tag, `<skill>-v<version>`, with a zip, its SHA-256 and the
+release notes. [`RELEASING.md`](RELEASING.md) has the steps.
+
 ## Licence
 
 [Apache-2.0](LICENSE). Copyright 2026 Onfire Health.
