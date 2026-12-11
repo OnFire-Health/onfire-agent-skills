@@ -37,7 +37,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           # Only tags with a published release, plus this one, enter latest.json (release.py).
-          gh release list --limit 1000 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/published.txt"
+          # Drafts are left out: their assets can't be downloaded by people installing the skill.
+          gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/published.txt"
           python3 scripts/release.py "$TAG" --out dist --published "$RUNNER_TEMP/published.txt"
       - name: Publish the GitHub release
         env:

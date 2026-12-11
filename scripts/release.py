@@ -169,7 +169,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     parser.add_argument(
         "--published", type=Path,
-        help="a file listing, one per line, the tags that have a published GitHub release. Only "
+        help="a file listing, one per line, the tags that have a published (not draft) GitHub release. Only "
              "those and TAG enter latest.json and the notes. Without it, every release tag counts",
     )
     args = parser.parse_args()

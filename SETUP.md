@@ -70,14 +70,19 @@ chat, ask Onfire to rotate it.
 
 The skill is one folder, `onfire-partner-integration/`, with `SKILL.md` at its top. Copy it
 intact from the repository's latest release, not from `main`, which can hold changes not yet
-released. For Claude Code, from your project's root:
+released. For Claude Code, from your project's root (the same commands install and update; each
+step runs only if the one before it worked):
 
 ```
-git clone --quiet https://github.com/OnFire-Health/onfire-agent-skills.git /tmp/onfire-agent-skills
-tag=$(git -C /tmp/onfire-agent-skills tag --list 'onfire-partner-integration-v*' --sort=-v:refname | head -n 1)
-git -C /tmp/onfire-agent-skills checkout --quiet "$tag"
-mkdir -p .claude/skills
-cp -R /tmp/onfire-agent-skills/skills/onfire-partner-integration .claude/skills/
+dir=$(mktemp -d) &&
+git clone --quiet https://github.com/OnFire-Health/onfire-agent-skills.git "$dir" &&
+tag=$(git -C "$dir" tag --list 'onfire-partner-integration-v*' --sort=-v:refname | head -n 1) &&
+[ -n "$tag" ] &&
+git -C "$dir" checkout --quiet "$tag" &&
+rm -rf .claude/skills/onfire-partner-integration &&
+mkdir -p .claude/skills &&
+cp -R "$dir/skills/onfire-partner-integration" .claude/skills/ &&
+echo "Installed $tag"
 ```
 
 Each [release](https://github.com/OnFire-Health/onfire-agent-skills/releases) also has the folder
