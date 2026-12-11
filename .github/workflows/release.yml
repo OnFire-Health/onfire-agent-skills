@@ -1,0 +1,54 @@
+name: release
+
+# A release is a pushed tag, <skill>-v<MAJOR.MINOR.PATCH> (RELEASING.md). This checks the tagged
+# commit, builds the zip, its checksum, the release notes and latest.json from it
+# (scripts/release.py), and publishes the GitHub release with them. latest.json is attached to
+# every release, so .../releases/latest/download/latest.json always serves the newest.
+on:
+  push:
+    tags: ["*-v*.*.*"]
+
+permissions:
+  contents: write
+
+# One release run at a time, repository-wide, so an older tag's run can't publish after a newer
+# one and move latest.json back. Each run reads the tags and the published releases when it
+# starts, after the run before it has finished. GitHub keeps only one run waiting: if three tags
+# are pushed at once, the middle one's run is cancelled, and that tag needs its run re-run.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0   # every tag: the notes and latest.json read them
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check the skills at the tagged commit
+        run: python3 scripts/check_skill.py
+      - name: Build the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Only tags with a published release, plus this one, enter latest.json (release.py).
+          # Drafts are left out: their assets can't be downloaded by people installing the skill.
+          gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/published.txt"
+          python3 scripts/release.py "$TAG" --out dist --published "$RUNNER_TEMP/published.txt"
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Only the newest version of a skill becomes the repository's "latest" release, so
+          # re-releasing an older tag never moves .../releases/latest/download/latest.json back.
+          newest=$(python3 -c 'import json,sys; d=json.load(open("dist/latest.json")); print(any(s["tag"]==sys.argv[1] for s in d["skills"].values()))' "$TAG")
+          latest_flag=--latest=false
+          if [ "$newest" = "True" ]; then latest_flag=--latest; fi
+          gh release create "$TAG" --title "$TAG" --notes-file dist/notes.md --verify-tag "$latest_flag" \
+            dist/*.zip dist/*.zip.sha256 dist/latest.json
