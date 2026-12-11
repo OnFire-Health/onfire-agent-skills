@@ -16,7 +16,8 @@ Writes, into the output directory:
 - `notes.md`: the release notes, generated from the commit subjects that touched the skill (or
   SETUP.md) since the skill's previous release tag;
 - `latest.json`: the newest release of **every** skill in the repository, read from the tags.
-  It is attached to each release, so
+  The workflow passes `--published`, so only tags with a published release (and this one) count:
+  a tag whose release run failed is never advertised. It is attached to each release, so
   https://github.com/OnFire-Health/onfire-agent-skills/releases/latest/download/latest.json
   always serves the current one. Each skill's zip is rebuilt from its own tag to fill in the
   checksum, which is why the build must be deterministic.
@@ -82,18 +83,23 @@ def zip_bytes(skill: str, files: dict) -> bytes:
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for rel, data in files.items():
             info = zipfile.ZipInfo(f"{skill}/{rel}", date_time=FIXED_TIME)
+            info.create_system = 3  # Unix, whatever the host, so the bytes match on every OS
             info.external_attr = 0o644 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, data)
     return buffer.getvalue()
 
 
-def release_tags() -> dict:
-    """{skill: [(version, tag), ...]} for every release tag, oldest first."""
+def release_tags(published=None, current=None) -> dict:
+    """{skill: [(version, tag), ...]} for every release tag, oldest first.
+
+    With *published* (a set of tags that have a GitHub release), only those tags and *current*
+    count, so a tag whose release run failed is never advertised or treated as the newest.
+    """
     found: dict = {}
     for tag in git("tag", "--list").decode().split():
         match = TAG.match(tag)
-        if match:
+        if match and (published is None or tag in published or tag == current):
             found.setdefault(match.group("skill"), []).append((match.group("version"), tag))
     return {skill: sorted(tags, key=lambda vt: version_key(vt[0])) for skill, tags in found.items()}
 
@@ -135,7 +141,7 @@ def latest(tags: dict) -> dict:
     return out
 
 
-def build(tag: str, out: Path) -> dict:
+def build(tag: str, out: Path, published=None) -> dict:
     skill, version = parse_tag(tag)
     try:
         git("rev-parse", "--verify", f"refs/tags/{tag}")
@@ -144,7 +150,7 @@ def build(tag: str, out: Path) -> dict:
     files = skill_files(tag, skill)
     if skill_version(files) != version:
         raise SystemExit(f"{tag} says {version}, but SKILL.md at that tag says {skill_version(files)}")
-    tags = release_tags()
+    tags = release_tags(published, tag)
     earlier = [t for v, t in tags.get(skill, []) if version_key(v) < version_key(version)]
     out.mkdir(parents=True, exist_ok=True)
     name = f"{skill}-{version}.zip"
@@ -161,8 +167,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("tag", help="the release tag, <skill>-v<version>")
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--published", type=Path,
+        help="a file listing, one per line, the tags that have a published GitHub release. Only "
+             "those and TAG enter latest.json and the notes. Without it, every release tag counts",
+    )
     args = parser.parse_args()
-    built = build(args.tag, args.out)
+    published = None
+    if args.published:
+        published = {line.strip() for line in args.published.read_text().splitlines() if line.strip()}
+    built = build(args.tag, args.out, published)
     print(f"{built['sha256']}  {built['zip'].name}")
     return 0
 

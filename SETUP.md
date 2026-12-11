@@ -69,10 +69,13 @@ chat, ask Onfire to rotate it.
 ## 3. Install the skill
 
 The skill is one folder, `onfire-partner-integration/`, with `SKILL.md` at its top. Copy it
-intact from the repository's latest release. For Claude Code, from your project's root:
+intact from the repository's latest release, not from `main`, which can hold changes not yet
+released. For Claude Code, from your project's root:
 
 ```
-git clone --depth 1 https://github.com/OnFire-Health/onfire-agent-skills.git /tmp/onfire-agent-skills
+git clone --quiet https://github.com/OnFire-Health/onfire-agent-skills.git /tmp/onfire-agent-skills
+tag=$(git -C /tmp/onfire-agent-skills tag --list 'onfire-partner-integration-v*' --sort=-v:refname | head -n 1)
+git -C /tmp/onfire-agent-skills checkout --quiet "$tag"
 mkdir -p .claude/skills
 cp -R /tmp/onfire-agent-skills/skills/onfire-partner-integration .claude/skills/
 ```

@@ -11,6 +11,14 @@ on:
 permissions:
   contents: write
 
+# One release run at a time, repository-wide, so an older tag's run can't publish after a newer
+# one and move latest.json back. Each run reads the tags and the published releases when it
+# starts, after the run before it has finished. GitHub keeps only one run waiting: if three tags
+# are pushed at once, the middle one's run is cancelled, and that tag needs its run re-run.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -25,8 +33,12 @@ jobs:
         run: python3 scripts/check_skill.py
       - name: Build the release
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: python3 scripts/release.py "$TAG" --out dist
+        run: |
+          # Only tags with a published release, plus this one, enter latest.json (release.py).
+          gh release list --limit 1000 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/published.txt"
+          python3 scripts/release.py "$TAG" --out dist --published "$RUNNER_TEMP/published.txt"
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
