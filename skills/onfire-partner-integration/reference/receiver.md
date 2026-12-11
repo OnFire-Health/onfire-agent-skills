@@ -86,12 +86,14 @@ worker, on a schedule and when woken:
 
   | From | To |
   |---|---|
-  | `open` | `processing`, `paid`, `void` |
+  | `open` | `processing`, `paid`, `void`, `uncollectible` |
   | `processing` | `paid`, `returned`, `void` |
   | `paid` | `refunded`, `returned` |
+  | `uncollectible` | `open` (`invoice.reopened`) |
   | `void`, `refunded`, `returned` | nothing (terminal) |
 
-  The event for status `void` is `invoice.voided`. An older event arriving late must not move an
+  The event for status `void` is `invoice.voided`. `invoice.past_due` and
+  `invoice.due_date_changed` change no status: the invoice is still `open`. An older event arriving late must not move an
   invoice backwards. If unsure, fetch current state with the read endpoint.
 - Reconcile your own invoices on `external_invoice_ref`, and your own Checkout Sessions on
   `public_id` or `client_reference_id` (Guide §7.5). Reconcile others' on `invoice_id` or `id`.
