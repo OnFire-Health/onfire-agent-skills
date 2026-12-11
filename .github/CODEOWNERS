@@ -1,2 +1,8 @@
-# Every change is reviewed by one of these owners (for now; Onfire may change them).
-* @jamesurquhart @APaulOnFire
+# James owns every change. Paul is also asked to review the tooling: CI, the
+# scripts, the release process and the security contact (Onfire may change this).
+# Later lines win, so each tooling line names both owners.
+*                @jamesurquhart
+/.github/        @jamesurquhart @APaulOnFire
+/scripts/        @jamesurquhart @APaulOnFire
+/SECURITY.md     @jamesurquhart @APaulOnFire
+/RELEASING.md    @jamesurquhart @APaulOnFire
