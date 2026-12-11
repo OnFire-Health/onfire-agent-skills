@@ -163,8 +163,9 @@ act for that practitioner: a record you created, or any API call with their toke
 `GET /api/v1/meta/partners/me` right after connecting, as in Build order step 3).
 
 **`client` is absent, not null, while the gate is closed.** Its presence on an invoice or
-Checkout Session event is the signal that the gate is open. Within it, a field you may not
-see is null. `subscription.*` events never carry it.
+Checkout Session or subscription event is the signal that the gate is open. Within it, a field
+you may not see is null. On a `subscription.*` event, `client` is the guest the Checkout Session it
+began from named, and every field is null when there was none.
 
 **Phone and address can be null on your own records too.** They're optional on create (Guide §6.2),
 so `client_phone`, `client_billing_address`, `client.phone` and `client.billing_address` are
@@ -238,8 +239,8 @@ subscribe the endpoint to `checkout_session.*` explicitly if you use Checkout Se
 §7.1). Besides the two the Guide documents (`payment_processing`, `payment_paid`), Onfire sends
 `checkout_session.completed`, `.expired`, `.cancelled`, `.payment_failed` and
 `.agreement_accepted`, and a `subscription.*` family (`enrolled`, `renewed`, `renewal_failed`,
-`lapsed`, `cancelled`) for the app whose Checkout Session started the subscription. Each is
-opt-in by name. A subscription event's `interval` (`month` or `year`) says what its `amount`
+`lapsed`, `cancelled`), which reaches every connected app as `checkout_session.*` does, with the
+guest in `client`. Each is opt-in by name. A subscription event's `interval` (`month` or `year`) says what its `amount`
 covers. `fixtures/` has a body for every one.
 
 The receiver, in this order:
