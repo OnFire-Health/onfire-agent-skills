@@ -64,6 +64,11 @@ it. But a failed tag left in place is what `SETUP.md`'s install command would pi
 the newest tag, so it has to go. Deleting it is the **one** case where an admin turns the tag
 ruleset off.
 
+**A deleted tag's version is never used again.** `SETUP.md`'s install command doesn't check for a
+published release, so someone may have installed the failed tag while it existed. If the same
+version were then tagged on different code, two different skills would carry one version number,
+and nobody could tell which they have. So the fix is always released as the next patch version.
+
 **First, check whether you need to delete anything.**
 
 1. Open the failed run (**Actions → release**) and read why it failed.
@@ -116,9 +121,11 @@ are unprotected for a minute or two at most:
 
    Also check the tag is gone: `git ls-remote --tags origin <tag>` prints nothing.
 
-**Then fix and release again.** Fix the cause in a pull request, merge it, and tag the merge commit.
-You can reuse the deleted tag's version, because nothing was published under it. If you'd rather
-not, bump to the next patch version.
+**Then fix and release again, under the next patch version.** Fix the cause in a pull request that
+also bumps `metadata.version` in `SKILL.md` to the next patch version (for example, after a failed
+`v0.4.2`, release `v0.4.3`). Merge it and tag the merge commit. **Never reuse the deleted tag's
+version**, even though no release was published under it: see above. Say in the fix's pull request
+which version was skipped and why, so the gap in the release list is explained.
 
 **Leave a record.** Every change to a ruleset is kept in the ruleset's **History** (open the ruleset,
 then **History**) and in the organization's audit log (`repository_ruleset.update`). Also comment on
