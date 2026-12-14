@@ -254,6 +254,12 @@ Invoices are for **`finite`** rate cards only. A subscription (`selling_mode: "o
 | `client_phone` | string | no | Guest phone. |
 | `client_billing_address` | object | no | Guest billing address: `line1`, `city`, `state`, `postal_code`, and optionally `line2` and `country`. |
 | `external_client_ref` | string | no | Your id for the guest; echoed back on webhooks to correlate multiple invoices for the same guest. |
+| `payment_terms_days` | `0`, `15` or `30` | no | Due on receipt (`0`), Net 15 or Net 30. Default: the practitioner's setting (Net 0 unless they changed it). |
+| `due_date` | date (`YYYY-MM-DD`) | no | Default: the invoice date plus the terms. Not before the invoice date (`422`). A date that doesn't match the terms makes them read `Custom`. |
+| `reminders_before_due` | boolean | no | Email the guest before the due date. Default: the practitioner's setting. Never sent for an invoice due on its invoice date. |
+| `reminders_after_due` | boolean | no | Email the guest 3 and/or 7 days after the due date, at most twice. Default: the practitioner's setting. |
+| `note_to_client` | string (≤ 500) | no | Shown to the guest in the invoice and reminder emails and on the pay page. |
+| `internal_note` | string (≤ 2,000) | no | The practitioner's own note. Never sent to the guest. |
 
 **Phone and address are optional.** Leave `client_phone` and `client_billing_address` out, or send `null`, when you don't hold them for the guest. A blank value counts as not sent and is stored as `null`:
 
@@ -291,6 +297,17 @@ curl -X POST "$BASE/api/v1/core/partner/invoices/" \
 ```
 
 Onfire sends the email, you can store the `pay_url` to show in the UI for user to manually send/resend. Use `pay_url` exactly as returned; don't build pay links yourself. Store `invoice_id` too: it's the key the retrieve endpoint takes. You receive an `invoice.open` webhook immediately, then `invoice.paid` once they pay.
+
+**Payment terms and due dates.** Every invoice response carries `payment_terms` (`{days, name, custom_due_date}`; `name` is `Due on receipt`, `Net 15`, `Net 30` or `Custom`), `due_date`, `past_due` and `days_past_due`, `reminders` (`{before_due, after_due, stopped_by_client}`), `note_to_client`, `internal_note`, `marked_uncollectible_at`, `uncollectible_reason`, and the mark-paid fields `paid_out_of_band`, `out_of_band_method`, `out_of_band_received_on`, `out_of_band_note` and `marked_paid_at`. `past_due` is a flag, not a status: an `open` invoice whose due date has passed, read in the invoice's time zone. Its pay link keeps working at the quoted price. Invoices created before payment terms launched have `payment_terms` and `due_date` `null` and are never past due. `note_to_client` and `internal_note` are `null` on an invoice another app created.
+
+**Change, mark uncollectible, reopen, mark paid** (your own invoices only; another app's or the portal's is `404`):
+
+- `PATCH /api/v1/core/partner/invoices/{invoice_id}` with any of `due_date`, `note_to_client`, `internal_note`, `reminders_before_due`, `reminders_after_due`. Only while the invoice is `open` (`409` otherwise). A new due date sends `invoice.due_date_changed`; the guest is not emailed about it from the API.
+- `POST /api/v1/core/partner/invoices/{invoice_id}/mark-uncollectible` with an optional `{"reason": "client_unreachable" | "agreed_not_to_collect" | "other"}`. The invoice becomes `uncollectible`, its pay link stops working and reminders stop. The guest is not emailed. `409` unless `open`. Onfire Health records the status only: it posts no journal entry, credit memo or bad-debt expense anywhere. Record the write-off in your accounting system (QuickBooks Online and Xero: a bad-debt credit note; NetSuite: a credit memo; Stripe: mark the invoice `uncollectible`), from the `invoice.marked_uncollectible` event or the invoice's `status`.
+- `POST /api/v1/core/partner/invoices/{invoice_id}/reopen` returns an uncollectible invoice to `open` with a new pay link. `409` unless `uncollectible`.
+- `POST /api/v1/core/partner/invoices/{invoice_id}/mark-paid` with `{"method": "cash" | "check" | "other", "received_on": "YYYY-MM-DD", "note": "..."}` (`note` optional, up to 500 characters) records that the guest paid you outside Onfire Health. One-time invoices only, from `open` or `uncollectible`. The invoice becomes `paid` with `paid_out_of_band: true`, its pay link stops working and reminders stop; the guest is not emailed. You receive `invoice.paid` with `paid_out_of_band: true` and no `payment_reference`. Onfire Health charges no fee and pays nothing out for it, and it can't be refunded through Onfire Health. It can't be undone. `409` for a subscription invoice, an invoice a payment has already started on (including an installment plan, or the guest starting to pay in the last 30 minutes), or any other status; `422` for a `received_on` after today.
+
+Mark-uncollectible, mark-paid and reopen answer `404` until Onfire Health turns them on.
 
 **Idempotency.** `external_invoice_ref` is unique per practitioner and Platform. Re-POSTing the same `ref` returns the existing invoice (same `invoice_public_id`) with **no** duplicate and **no** second event. Use a stable ref and retry safely. Another Platform connected to the same practitioner can use the same values without colliding.
 
@@ -516,6 +533,10 @@ Your platform-wide webhook endpoint (the single endpoint that receives every con
 | `invoice.voided` | Invoice voided. |
 | `invoice.refunded` | Payment refunded. |
 | `invoice.returned` | Payment was returned (e.g. an ACH transaction reversed after it had settled). |
+| `invoice.past_due` | The invoice is still `open` the day after its due date (in the invoice's time zone). Sent once per due date. |
+| `invoice.due_date_changed` | The practitioner changed an `open` invoice's due date. `due_date` carries the new one. |
+| `invoice.marked_uncollectible` | The practitioner wrote the invoice off: status `uncollectible`, the pay link is closed. |
+| `invoice.reopened` | An uncollectible invoice is `open` again, with a new pay link. |
 | `checkout_session.payment_processing` | A Checkout Session bank transfer has been initiated and is pending settlement. The record of truth for that payment — the `success_url` return is only the UX path ([§6.4](#checkout-sessions)). |
 | `checkout_session.payment_paid` | A Checkout Session payment has settled. Card in full lands here synchronously; a bank transfer arrives here after `payment_processing`. |
 | `webhook.ping` | Connectivity test sent when the endpoint is registered. Carries no invoice. |
@@ -535,7 +556,7 @@ Onfire also sends these, each opt-in by name. They aren't needed for a payment f
 | `subscription.lapsed` | The subscription ended unpaid. `lapse_cause` says why. |
 | `subscription.cancelled` | The subscription was cancelled. `cancelled_via` says by whom. |
 
-`subscription.*` events go only to the app whose Checkout Session started the subscription, and carry no guest details. `data.subscription.interval` is `month` or `year`: how often the subscription renews, and so whether `amount` is a month's price or a year's. The partner API reference (`openapi.json`) has every event's payload.
+`subscription.*` events follow `checkout_session.*`: the app whose Checkout Session started the subscription (or, if no app did, the practitioner's own endpoint) gets the whole guest in `data.subscription.client`, as that Checkout Session named them, and every other app connected to the practice gets name and email, without `client.phone` or `checkout_session_public_id`. Every field of `client` is null when there is no Checkout Session. `data.subscription.interval` is `month` or `year`: how often the subscription renews, and so whether `amount` is a month's price or a year's. The partner API reference (`openapi.json`) has every event's payload.
 
 **Unknown event types.** Onfire may add event types, and new families are opt-in by name. Store and acknowledge an event type you don't recognise, and don't act on it. Never return non-2xx for one: that only causes retries.
 
@@ -560,7 +581,16 @@ A versioned, Stripe-style envelope. PHI-minimal — correlation ids + money/stat
       "amount": "2050.00",
       "currency": "USD",
       "ref_id": "rc_7c2a91e4",
-      "payment_reference": "pay_…"
+      "payment_reference": "pay_…",
+      "payment_terms": {"days": 15, "name": "Net 15", "custom_due_date": false},
+      "due_date": "2026-07-09",
+      "past_due": false,
+      "days_past_due": null,
+      "reminders": {"before_due": true, "after_due": true, "stopped_by_client": false},
+      "note_to_client": null,
+      "internal_note": null,
+      "marked_uncollectible_at": null,
+      "uncollectible_reason": null
     }
   }
 }
@@ -599,6 +629,7 @@ A few details of the bodies:
 - **Timestamps** inside `checkout_session` are ISO 8601 with `+00:00`. Use a parser that accepts both that and `Z`.
 - **Non-ASCII characters are escaped** (`café` arrives as `caf\u00e9`). This only matters if you re-serialize before verifying, which is wrong anyway ([§7.4](#signature)).
 - **`payer.client_email_matched`** is on every `checkout_session.*` event. `true`: the guest you named and the paying member have the same email. `false`: they differ; review before you treat the booking as the guest's. `null`: no answer (no guest email was given, or no member is bound yet). Only the boolean is sent, never either email.
+- **Invoice terms fields** (`payment_terms` through `uncollectible_reason`) mean what they mean on the API (§6.2). The notes reach only the app that created the invoice (or the practitioner's own endpoint); another app's copy carries `null`.
 - **Field values can grow.** `payment_status` can also be `no_payment_required` ([§6.4](#checkout-sessions)). Don't assume a field holds only the values listed here.
 
 #### The `client` block
