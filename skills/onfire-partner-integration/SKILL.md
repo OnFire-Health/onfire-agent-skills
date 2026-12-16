@@ -79,9 +79,10 @@ trailing slash.
 | `GET /api/partner/v1/checkout-sessions/{id}` | One Checkout Session, by UUID or `cs_…` | `checkout_sessions:read` | §6.4 |
 
 `payment-connection` covers every row ("Scopes" below). The four invoice changes work only on
-invoices your app created; any other is a 404. Mark-uncollectible, reopen and mark-paid answer
-404 `not_available` until Onfire turns them on: say so, don't retry, and don't treat it as a
-missing invoice.
+invoices your app created; any other is a 404 `not_found`. Mark-uncollectible, reopen and mark-paid
+have been available since 2026-12-11. Where the Guide says they answer 404 until Onfire turns them
+on, that is out of date. A 404 `not_available` from one means Onfire has switched it off: don't
+retry, don't treat it as a missing invoice, and contact `partner@onfirehealth.com`.
 
 **Code that calls paths starting `/api/v1/`** was built before December 2026. Those original paths
 keep working, with no removal date, but their errors, scopes and rate limits differ. Read
