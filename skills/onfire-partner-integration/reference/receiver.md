@@ -72,11 +72,12 @@ worker, on a schedule and when woken:
 
 ## Processing
 
-- Route by `data.invoice.partner_public_id` or `data.checkout_session.partner_public_id`.
+- Route by the `partner_public_id` in `data.invoice`, `data.checkout_session` or
+  `data.subscription`.
 - **Then decide whose record it is.** Once a practitioner accepts the Partner Terms, events for
   records other apps created arrive here too (SKILL.md, "The Partner Terms"). A null
-  `invoice_public_id` on an invoice event, or a null `public_id` on a Checkout Session event,
-  means it isn't yours. Key it on `invoice_id` or `id`, never on its `external_invoice_ref` or
+  `invoice_public_id` on an invoice event, a null `public_id` on a Checkout Session event, or a
+  null `checkout_session_public_id` on a subscription event means it isn't yours. Key it on `invoice_id` or `id`, never on its `external_invoice_ref` or
   `client_reference_id`: those are the other app's keys and can equal one of yours. Store it
   even if your product doesn't use it yet, so the history is complete.
 - **A `client` block is personal data.** Store it as such, or drop the fields the product
@@ -89,7 +90,7 @@ worker, on a schedule and when woken:
   | `open` | `processing`, `paid`, `void`, `uncollectible` |
   | `processing` | `paid`, `returned`, `void` |
   | `paid` | `refunded`, `returned` |
-  | `uncollectible` | `open` (`invoice.reopened`) |
+  | `uncollectible` | `open` (`invoice.reopened`), `paid` (marked paid outside Onfire) |
   | `void`, `refunded`, `returned` | nothing (terminal) |
 
   The event for status `void` is `invoice.voided`. `invoice.past_due` and
@@ -97,6 +98,9 @@ worker, on a schedule and when woken:
   invoice backwards. If unsure, fetch current state with the read endpoint.
 - Reconcile your own invoices on `external_invoice_ref`, and your own Checkout Sessions on
   `public_id` or `client_reference_id` (Guide §7.5). Reconcile others' on `invoice_id` or `id`.
+- `invoice.paid` with `paid_out_of_band: true` means the practice was paid by cash, check or
+  another way outside Onfire. There is no `payment_reference` and no payout from Onfire, so don't
+  reconcile it against one.
 - Money is a decimal string (`"2050.00"`). Parse it as a decimal, never a float.
 
 ## Proving it: the vectors
@@ -115,9 +119,9 @@ asserts the result. If their verifier returns only true/false, assert `valid`. T
 
 `fixtures/<event type>.json` are real signed request bodies, one for every event type Onfire
 sends, as the app that created the record receives them today: with the sharing gate open,
-as it is for every practitioner since 2026-11-22, so invoice and Checkout Session events
-carry `client`. Each has its own `timestamp`. For every `invoice.*` and `checkout_session.*`
-event there are two more copies: `fixtures/other-app/` as another connected app receives it,
+as it is for every practitioner since 2026-11-22, so invoice, Checkout Session and
+subscription events carry `client`. Each has its own `timestamp`. For every `invoice.*`, `checkout_session.*` and
+`subscription.*` event there are two more copies: `fixtures/other-app/` as another connected app receives it,
 and `fixtures/gate-closed/` as the creating app received it while the gate was closed (no
 `client`). The manifest's `sharing_gate` (`open` or `closed`) and `recipient`
 (`creating_app` or `other_app`) say which is which. Test all three: an other-app event must

@@ -26,7 +26,7 @@ Earlier versions of this skill cited these numbers. Each is now correct in the G
 | E13 | A malformed invoice id is a 422, not a 404 | §6.3, §9 |
 | E14 | Guest data and other apps' records under the Partner Terms | §1.1, §6.3, §7.3 |
 | E15 | The guest's phone and billing address are optional on invoice create; a blank value counts as not sent, and a partly filled address is a 422 | §6.2, §7.3, §9 |
-| E16 | Two rate limits: per IP address (100 a minute on each endpoint, shared by every practitioner you call for from that IP) and per connection (120 a minute). A 429's body is `{"error": ...}` | §9, §10 |
+| E16 | On the original paths, two rate limits: per IP address (100 a minute on each endpoint, shared by every practitioner you call for from that IP) and per connection (120 a minute), and a 429's body is `{"error": "<message>"}`. `/api/partner/v1/` has different limits (`reference/original-paths.md`) | §9, §10 |
 
 E10 also said Onfire sends events the Guide didn't list: five more `checkout_session.*` events
 and the `subscription.*` family. The Guide now lists them all (§7.2), each opt-in by name.

@@ -1,10 +1,10 @@
 ---
 name: onfire-partner-integration
-description: Build or debug a Platform integration with Onfire Health's partner API - connecting practitioners over OAuth (Stytch Connected Apps), reading rate cards, creating and reading invoices and Checkout Sessions (including every invoice of the practitioner, with guest name and email, under the Partner Terms), and receiving and verifying Onfire webhooks (X-Onfire-Webhook-Signature, invoice.* and checkout_session.* events). Use when someone is writing code against api.onfirehealth.com or api-stage.onfirehealth.com, or building an Onfire webhook receiver.
+description: Build or debug a Platform integration with Onfire Health's partner API - connecting practitioners over OAuth (Stytch Connected Apps), reading rate cards, creating and reading invoices and Checkout Sessions (including every invoice of the practitioner, with guest name and email, under the Partner Terms), and receiving and verifying Onfire webhooks (X-Onfire-Webhook-Signature, invoice.*, checkout_session.* and subscription.* events). Use when someone is writing code against api.onfirehealth.com or api-stage.onfirehealth.com, or building an Onfire webhook receiver.
 license: Apache-2.0
 metadata:
-  version: 0.4.1
-  guide: Onfire Platform Integration Guide, as revised 2026-12-07
+  version: 0.5.0
+  guide: Onfire Platform Integration Guide, as revised 2026-12-14
   guide_url: https://onfirehealth.com/developers/platform-connection
   api_version: "2026-06-01"
   partner_terms: Onfire Partner Terms of 2026-10-23, binding every practitioner from 2026-11-22
@@ -53,23 +53,41 @@ which, and hand them over instead of working around them.
   product needs, and keep them out of logs, fixtures and tests.
 - **Some calls have real effects.** Creating an invoice emails a payment link to the guest
   address, even on staging. Confirm first, and use an address the developer controls. Never
-  create invoices or Checkout Sessions in production unless explicitly asked.
+  create invoices or Checkout Sessions in production unless explicitly asked. Marking an invoice
+  paid can't be undone, and marking one uncollectible closes its pay link: never call either to
+  try it out on a real invoice.
 
 ## The endpoints an integration uses
 
 These are the only Onfire API calls in the contract. All are relative to the API base for the
-environment (Guide §2) and take `Authorization: Bearer <practitioner access token>`.
+environment (Guide §2) and take `Authorization: Bearer <practitioner access token>`. None has a
+trailing slash.
 
-| Call | Purpose | Guide |
-|---|---|---|
-| `GET /api/v1/meta/partners/me` | Resolve the practitioner's `partner_public_id` once per connection | §5 |
-| `GET /api/v1/meta/partner-rate-cards/` | List the practitioner's rate cards | §6.1 |
-| `GET /api/v1/meta/partner-rate-cards/ref/{ref_id}` | One rate card by `ref_id` | §6.1 |
-| `POST /api/v1/core/partner/invoices/` | Create an invoice; Onfire emails the guest a pay link | §6.2 |
-| `GET /api/v1/core/partner/invoices/` | List or reconcile invoices (`status`, `external_invoice_ref`); `?scope=all` lists every invoice of the practitioner | §6.3, "The Partner Terms" |
-| `GET /api/v1/core/partner/invoices/{invoice_id}` | One invoice by its UUID; `?scope=all` for one you didn't create | §6.3, "The Partner Terms" |
-| `POST /api/v1/core/partner/checkout-sessions` | Create a hosted checkout (no trailing slash) | §6.4 |
-| `GET /api/v1/core/partner/checkout-sessions/{id}` | One Checkout Session, by UUID or `cs_…` | §6.4 |
+| Call | Purpose | Scope | Guide |
+|---|---|---|---|
+| `GET /api/partner/v1/me` | Resolve the practitioner's `partner_public_id` once per connection | any below | §5 |
+| `GET /api/partner/v1/rate-cards` | List the practitioner's rate cards | `rate_cards:read` | §6.1 |
+| `GET /api/partner/v1/rate-cards/ref/{ref_id}` | One rate card by `ref_id` | `rate_cards:read` | §6.1 |
+| `POST /api/partner/v1/invoices` | Create an invoice; Onfire emails the guest a pay link | `invoices:write` | §6.2 |
+| `GET /api/partner/v1/invoices` | List or reconcile invoices (`status`, `external_invoice_ref`); `?scope=all` lists every invoice of the practitioner | `invoices:read` | §6.3, "The Partner Terms" |
+| `GET /api/partner/v1/invoices/{invoice_id}` | One invoice by its UUID; `?scope=all` for one you didn't create | `invoices:read` | §6.3, "The Partner Terms" |
+| `PATCH /api/partner/v1/invoices/{invoice_id}` | Change an `open` invoice's due date, notes or reminders | `invoices:write` | §6.2 |
+| `POST /api/partner/v1/invoices/{invoice_id}/mark-uncollectible` | Write an `open` invoice off | `invoices:write` | §6.2 |
+| `POST /api/partner/v1/invoices/{invoice_id}/reopen` | Return an uncollectible invoice to `open`, with a new pay link | `invoices:write` | §6.2 |
+| `POST /api/partner/v1/invoices/{invoice_id}/mark-paid` | Record that the guest paid outside Onfire. **Can't be undone** | `invoices:write` | §6.2 |
+| `POST /api/partner/v1/checkout-sessions` | Create a hosted checkout | `checkout_sessions:write` | §6.4 |
+| `GET /api/partner/v1/checkout-sessions/{id}` | One Checkout Session, by UUID or `cs_…` | `checkout_sessions:read` | §6.4 |
+
+`payment-connection` covers every row ("Scopes" below). The four invoice changes work only on
+invoices your app created; any other is a 404 `not_found`. Mark-uncollectible, reopen and mark-paid
+have been available since 2026-12-11. Where the Guide says they answer 404 until Onfire turns them
+on, that is out of date. A 404 `not_available` from one means Onfire has switched it off: don't
+retry, don't treat it as a missing invoice, and contact `partner@onfirehealth.com`.
+
+**Code that calls paths starting `/api/v1/`** was built before December 2026. Those original paths
+keep working, with no removal date, but their errors, scopes and rate limits differ. Read
+`reference/original-paths.md` before changing or debugging such code, and write new code only
+against the table above.
 
 Tokens come from the **Stytch Token URL** for the environment, never from the API base
 (Guide §2, §4).
@@ -83,12 +101,13 @@ it differs between environments. Key on `ref_id`.
 ## Build order
 
 1. **Connect a practitioner** (Guide §4.1). Authorization-code flow with
-   `scope=payment-connection offline_access`; both are required. Persist `state` server-side and
-   check it on return. Exchange the code at the Token URL with HTTP Basic
+   `scope=payment-connection offline_access`, or narrower scopes ("Scopes" below).
+   `offline_access` is always needed: without it there is no refresh token. Persist `state`
+   server-side and check it on return. Exchange the code at the Token URL with HTTP Basic
    `client_id:client_secret`.
 2. **Store tokens per practitioner.** One access/refresh pair per connection, keyed on
    `partner_public_id` from `/me` (step 3), not on an org id. Encrypt them at rest.
-3. **Resolve the practitioner** with `GET /api/v1/meta/partners/me`. Do not decode
+3. **Resolve the practitioner** with `GET /api/partner/v1/me`. Do not decode
    `partner_public_id` from the token; the token doesn't carry it (Guide §5).
 4. **Read rate cards** and show them; the practitioner sets prices, the Platform never does.
 5. **Charge**: an invoice (Onfire emails the pay link) or a Checkout Session (you send the payer to
@@ -108,6 +127,12 @@ it differs between environments. Key on `ref_id`.
    address with any of `line1`, `city` or `postal_code` filled in must also have `state`, or
    the create is a 422; a state alone isn't an address. If the integration checks fields before
    calling Onfire, it must apply the same rules: no address is fine, a partial one isn't.
+
+   **Payment terms** (Guide §6.2) are optional too: `payment_terms_days` (0, 15 or 30) or
+   `due_date`, `reminders_before_due`, `reminders_after_due`, `note_to_client` (the guest sees it)
+   and `internal_note` (never sent to the guest). Leave them out to use the practitioner's own
+   settings. `past_due` is a flag on an `open` invoice, not a status, and its pay link still works.
+   `payment_terms` and `due_date` are null on invoices created before terms existed.
 6. **Receive webhooks**, the record of truth for payment state (Guide §7). See below.
 7. **Reconcile** with the read endpoints when you suspect a missed event (Guide §6.3).
 
@@ -129,7 +154,7 @@ Decide per practitioner and per record from what Onfire sends, never with a glob
 | `?scope=all` | 403, unless Onfire approved your app for `invoices-read-all` | Every invoice of the practitioner (below) |
 | Checkout Session read | `client.name`, `client.email`; `client.phone` only if you created it | Same |
 | Webhooks for what you created | No `client` key | Adds `client`: the guest as you supplied it, phone and address included |
-| Webhooks for what you didn't create | None, unless Onfire approved your app for `invoices-read-all` (then `invoice.*` only, no `client`) | Every `invoice.*` and `checkout_session.*` event, with `client` holding name and email only |
+| Webhooks for what you didn't create | None, unless Onfire approved your app for `invoices-read-all` (then `invoice.*` only, no `client`) | Every `invoice.*`, `checkout_session.*` and `subscription.*` event your endpoint subscribes to, with `client` holding name and email only |
 
 **Reading every invoice.** With `?scope=all`, each invoice carries `is_own`. Yours
 (`is_own: true`) are whole. Another app's or the portal's (`is_own: false`) carry
@@ -143,24 +168,22 @@ same reference.
 **`?scope=all` needs no approval while the gate is open.** Before 2026-11-22, a practitioner
 who hadn't accepted gave a 403 on it unless Onfire had approved your app for
 `invoices-read-all`. Now the only 403 that `?scope=all` adds is the revoke below. If you get
-one of the three `invoices-read-all` refusals (see "Calling the API: token handling"), don't
+one of the three `read_all_…` refusals (see "Calling the API: token handling"), don't
 retry: fall back to your own invoices and tell `partner@onfirehealth.com`. The revoke is
 checked only on `?scope=all` too, so your own reads still work after it; see below for what
 to do. These three refuse your own reads as well, so falling back won't help:
-- `Insufficient scope: payment-connection required`: re-run consent with both scopes.
-- `requires_standard` (a `{code, message}` detail): the practice is on the Free plan and the
-  token isn't a registered Platform's. The practitioner upgrades in the Onfire partner app.
-- `Unable to resolve partner from token`: the organization isn't linked to an Onfire practice.
-  Tell `partner@onfirehealth.com`.
+`insufficient_scope`, `requires_standard` and `unresolved_partner`. "Calling the API: token
+handling" says what to do for each.
 
 **Telling your records from others'.** Webhooks for records you didn't create reach the same
 endpoint as yours. The sign is a null id: on an invoice event, `invoice_public_id` is null
 and `invoice_id` (UUID) identifies the invoice. On a Checkout Session event, `public_id` is null
-and `id` identifies the session. Never match such an event's `external_invoice_ref` or
+and `id` identifies the session. On a subscription event, `checkout_session_public_id` is null
+and `id` identifies the subscription. Never match such an event's `external_invoice_ref` or
 `client_reference_id` against your own keys. They are the other app's keys, and the same
 value can belong to one of your records. Those events start once Onfire has seen your app
 act for that practitioner: a record you created, or any API call with their token (call
-`GET /api/v1/meta/partners/me` right after connecting, as in Build order step 3).
+`GET /api/partner/v1/me` right after connecting, as in Build order step 3).
 
 **`client` is absent, not null, while the gate is closed.** Its presence on an invoice or
 Checkout Session or subscription event is the signal that the gate is open. Within it, a field
@@ -178,44 +201,48 @@ Don't put clinical or other sensitive data in it.
 **Revoking stops it.** When a practitioner who has accepted revokes your app, Onfire stops
 sending you their events, and cancels queued ones that carry a `client` block. A delivery
 queued before they accepted has no `client` and can still arrive. For any practitioner, `?scope=all`
-with a token issued before the revoke is a 403 `The practitioner revoked this Connected App;
-they must connect it again`. They must consent again.
+with a token issued before the revoke is a 403 `connection_revoked`. They must consent again.
 
 ## Calling the API: token handling
 
 - Refresh **ahead of** `exp`, using `expires_in` from the token response; there is no clock-skew
   leeway (Guide §4.3). Don't hard-code 3600.
-- On **401**: refresh once and retry the request once. A second 401 means the connection needs
-  the practitioner to re-consent. Never loop. Two 401s are exceptions: don't refresh and don't
-  ask for re-consent.
-  - `Connected App access tokens are not accepted as a session`: on an endpoint outside the
-    endpoint table, the endpoint isn't for Platforms. On one in the table, the token is from
-    another environment: check that the Token URL and the API base match. If they do, Onfire
-    may have suspended your app, for some practitioners or all of them. Onfire emails your
-    contact when it does. Stop retrying and contact `partner@onfirehealth.com`.
-  - `Malformed Connected App access token`: the wrong token was sent (not the practitioner's
-    access token, or truncated). Fix what's in the `Authorization` header.
-- On **403** `Insufficient scope: payment-connection required`: don't retry. The grant is wrong;
-  re-run consent with both scopes.
-- On **403** `Connected App tokens cannot call this endpoint`: don't retry and don't re-consent.
-  The endpoint isn't available to Platforms (reference/not-available.md).
-- On **403** for `?scope=all` (`Insufficient scope: invoices-read-all required`,
-  `Connected App is not approved for invoices-read-all`, or `invoices-read-all was revoked…`):
-  these came only from a practitioner who hadn't accepted the Partner Terms, before they bound
-  everyone on 2026-11-22. Don't retry; read your own invoices and tell
-  `partner@onfirehealth.com`. See "The Partner Terms".
-- On **403** `The practitioner revoked this Connected App; they must connect it again`: the
-  token predates a revoke, whether or not the practitioner has accepted. Don't retry; they
-  must connect your app again, and only a token from that new consent works.
-- On **429**: back off and retry. There are two limits:
-  - **Per IP address: 100 requests a minute on each endpoint.** It is counted before your
-    token is checked, so failed calls use it up too. **Every practitioner you call for from
-    the same IP address shares it**, so a Platform with many practitioners reaches it first.
-    Spread calls out, and use webhooks rather than polling.
-  - **Per connection: 120 requests a minute** for one practitioner's token, on the rate-card
-    list, every invoice call and both Checkout Session calls (Guide §10).
+- **Branch on `error.code`.** Every error body is
+  `{"error": {"type", "code", "message", "param", "request_id"}}` (Guide §9). `message` is for
+  people and its wording can change, so never match on it. For a code you don't recognise, go by
+  the HTTP status. Log `request_id` (also the `Request-Id` header of every response) and quote it
+  to Onfire.
+- On **401** `expired_token`: refresh once and retry the request once. If the refresh fails, or
+  the retry is a second 401, the practitioner must connect again. Never loop.
+- On **any other 401**, don't refresh and don't ask for re-consent; fix the cause:
+  - `missing_token`, `not_a_token`, `malformed_token`: the `Authorization` header is missing, or
+    holds something other than the practitioner's access token, or a truncated one.
+  - `token_refused`: usually a token from another environment. Check that the Token URL and the API
+    base match. If they do, Onfire may have disabled your app or suspended the connection. Stop
+    retrying and contact `partner@onfirehealth.com`.
+- On **403**, don't retry and don't refresh. What to do depends on the code:
+  - `insufficient_scope`: `param` names the scope the route needs. Re-run consent requesting it;
+    for a write scope, an admin of the practice must consent.
+  - `connected_app_forbidden`: the endpoint isn't available to Platforms
+    (`reference/not-available.md`). Don't re-consent.
+  - `requires_standard`: the practice is on the Free plan and your app isn't a registered
+    Platform. The practitioner upgrades in the Onfire partner app. The same token then works.
+  - `partner_unavailable`: the practice can't take payments. The practitioner contacts Onfire.
+    Don't show `reason` to the payer.
+  - `connection_revoked`: the token predates a revoke. Only a token from a new consent works.
+  - `unresolved_partner`: the organization isn't linked to an Onfire practice. Tell
+    `partner@onfirehealth.com`.
+  - `read_all_scope_missing`, `read_all_not_approved`, `read_all_revoked`: only on `?scope=all`,
+    and not expected since 2026-11-22. See "The Partner Terms".
+- On **429** `rate_limited`: wait at least the `Retry-After` seconds, then retry with jitter. The
+  limits (Guide §10):
+  - **Per connection: 120 requests a minute on each endpoint.** Each practitioner has their own
+    budget, even when all your calls come from one IP address.
+  - **Per IP address: 100 failed authentications (401) a minute.** Refresh expired tokens before
+    calling, so a batch of them doesn't use it up.
+  - **Per IP address: 600 requests a minute in all.** A Platform that needs more tells Onfire.
 
-  The 429 body is `{"error": "<message>"}`, not `{"detail": ...}`.
+  Use webhooks rather than polling, and spread scheduled syncs out.
 - **404** is the same for "doesn't exist" and "belongs to someone else", rate cards included,
   and so is a Checkout Session create naming another practice's `ref_id`. A 422 "not available"
   there means the practitioner's own card is inactive: refresh their cards.
@@ -224,7 +251,21 @@ they must connect it again`. They must consent again.
 - Refresh tokens are per practitioner. Serialize refreshes for one connection so two workers
   don't race on the same refresh token.
 
-Error bodies are `{"detail": "<message>"}` (Guide §9), except a 429's (`{"error": ...}`).
+### Scopes
+
+`payment-connection` covers every call and is the default choice. An app that needs less can
+request only the scopes in the endpoint table, plus `offline_access`:
+
+- **Onfire must offer them to your app first.** Email `partner@onfirehealth.com` before
+  requesting them.
+- **Write scopes need an admin.** If a member who isn't an admin of the practice consents, the
+  write scopes are left out of the token and the rest are granted. Check the token's `scope`
+  claim after consent.
+- **They also decide which events you get for records you didn't create:** `invoice.*` needs
+  `invoices:read`; `checkout_session.*` and `subscription.*` need `checkout_sessions:read`.
+- **They don't work on the original paths,** which accept only `payment-connection`.
+
+Connections made with `payment-connection` need no change.
 
 ## Receiving webhooks
 
@@ -240,7 +281,10 @@ subscribe the endpoint to `checkout_session.*` explicitly if you use Checkout Se
 `checkout_session.completed`, `.expired`, `.cancelled`, `.payment_failed` and
 `.agreement_accepted`, and a `subscription.*` family (`enrolled`, `renewed`, `renewal_failed`,
 `lapsed`, `cancelled`), which reaches every connected app as `checkout_session.*` does, with the
-guest in `client`. Each is opt-in by name. A subscription event's `interval` (`month` or `year`) says what its `amount`
+guest in `client`. Each is opt-in by name. The `invoice.*` family includes `past_due`,
+`due_date_changed`, `marked_uncollectible` and `reopened` (Guide §7.2). An `invoice.paid` with
+`paid_out_of_band: true` was paid outside Onfire: it has no `payment_reference`, and Onfire pays
+nothing out for it. A subscription event's `interval` (`month` or `year`) says what its `amount`
 covers. `fixtures/` has a body for every one.
 
 The receiver, in this order:
@@ -255,7 +299,8 @@ The receiver, in this order:
    5xx so Onfire retries.
 5. Process from your store, never from an in-memory queue alone: a worker takes rows not yet
    marked processed, applies each idempotently and marks it processed in the same transaction.
-   Route by `data.invoice.partner_public_id` or `data.checkout_session.partner_public_id`, then
+   Route by the `partner_public_id` in `data.invoice`, `data.checkout_session` or
+   `data.subscription`, then
    tell your records from others' by the null id ("The Partner Terms"), and update state by
    `status`, not by arrival order.
 
@@ -284,8 +329,9 @@ requirement, not an optimization.
 | `reference/platform-integration-guide.md` | The contract (Guide); also at https://onfirehealth.com/developers/platform-connection |
 | `reference/errata.md` | Where each erratum earlier versions cited now lives in the Guide; none is open |
 | `reference/receiver.md` | Webhook receiver details, pseudocode, and how to run the vectors |
+| `reference/original-paths.md` | The paths used before `/api/partner/v1/`: where each moved, and how their errors, scopes and limits differ |
 | `reference/not-available.md` | What doesn't exist yet, and what to say when asked |
 | `fixtures/` | A real signed delivery for every event Onfire sends, as the app that created the record receives it today, and `manifest.json` |
-| `fixtures/other-app/` | Each `invoice.*` and `checkout_session.*` event as another connected app receives it |
+| `fixtures/other-app/` | Each `invoice.*`, `checkout_session.*` and `subscription.*` event as another connected app receives it |
 | `fixtures/gate-closed/` | The same events as the creating app received them while the sharing gate was closed: no `client` |
 | `vectors/signature.json` | Language-agnostic verification cases and a dedupe case |

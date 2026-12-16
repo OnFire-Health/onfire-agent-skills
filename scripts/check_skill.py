@@ -7,7 +7,8 @@ Check the skills in this repository. Standard library only, so it runs anywhere 
 For each skill under skills/, and the onfire-partner-integration skill in particular:
 - SKILL.md's frontmatter is valid (Agent Skills spec: name matches the folder, a description of
   at most 1,024 characters, a licence, a semantic version);
-- the skill names only the Platform contract's endpoints, and names all of them;
+- the skill names only the Platform contract's endpoints, and names all of them; the paths they had
+  before December 2026 appear only in reference/original-paths.md, each beside its new one;
 - every reference/, fixtures/ or vectors/ file the text points to exists;
 - every fixture's bytes are the bytes Onfire signed (manifest sha256 and signature header);
 - a reference verifier, written from reference/receiver.md, gives every case in
@@ -29,16 +30,23 @@ SKILLS = ROOT / "skills"
 PARTNER = SKILLS / "onfire-partner-integration"
 
 # The Platform contract's endpoints: SKILL.md's table. Adding one is a contract change.
+# Each maps to the path it had before December 2026, which still works (reference/original-paths.md).
 CONTRACT_PATHS = {
-    "/api/v1/meta/partners/me",
-    "/api/v1/meta/partner-rate-cards/",
-    "/api/v1/meta/partner-rate-cards/ref/{ref_id}",
-    "/api/v1/core/partner/invoices/",
-    "/api/v1/core/partner/invoices/{invoice_id}",
-    "/api/v1/core/partner/checkout-sessions",
-    "/api/v1/core/partner/checkout-sessions/{id}",
+    "/api/partner/v1/me": "/api/v1/meta/partners/me",
+    "/api/partner/v1/rate-cards": "/api/v1/meta/partner-rate-cards/",
+    "/api/partner/v1/rate-cards/ref/{ref_id}": "/api/v1/meta/partner-rate-cards/ref/{ref_id}",
+    "/api/partner/v1/invoices": "/api/v1/core/partner/invoices/",
+    "/api/partner/v1/invoices/{invoice_id}": "/api/v1/core/partner/invoices/{invoice_id}",
+    **{
+        f"/api/partner/v1/invoices/{{invoice_id}}/{action}": f"/api/v1/core/partner/invoices/{{invoice_id}}/{action}"
+        for action in ("mark-uncollectible", "reopen", "mark-paid")
+    },
+    "/api/partner/v1/checkout-sessions": "/api/v1/core/partner/checkout-sessions",
+    "/api/partner/v1/checkout-sessions/{id}": "/api/v1/core/partner/checkout-sessions/{id}",
 }
-API_PATH = re.compile(r"/api/v\d+/[A-Za-z0-9_\-/{}]*")
+ORIGINAL_PATHS = "reference/original-paths.md"
+# A bare prefix ("/api/partner/v1/", "/api/v1/") names no route.
+API_PATH = re.compile(r"/api/(?:partner/)?v\d+/[A-Za-z0-9_\-/{}]+")
 BARE_SERVICE_PATH = re.compile(r"(?<![\w/.-])/(?:core|meta)/[A-Za-z0-9_\-/{}]+")
 
 problems = []
@@ -89,8 +97,11 @@ def check_partner_text():
     for rel, text in texts.items():
         if rel == "reference/platform-integration-guide.md":
             continue  # the Guide is the contract itself; it is checked where it is written
+        allowed = set(CONTRACT_PATHS)
+        if rel == ORIGINAL_PATHS:
+            allowed |= set(CONTRACT_PATHS.values())
         for found in API_PATH.findall(text):
-            if found not in CONTRACT_PATHS:
+            if found not in allowed:
                 fail(f"{rel} names {found}, which is not in the Platform contract")
         if BARE_SERVICE_PATH.findall(text):
             fail(f"{rel} names a route outside the Platform contract")
@@ -106,6 +117,9 @@ def check_partner_text():
     for path in CONTRACT_PATHS:
         if f"`{path}`" not in skill and f"{path}`" not in skill:
             fail(f"SKILL.md's endpoint table doesn't name {path}")
+    for path, original in CONTRACT_PATHS.items():
+        if f"| `{original}` | `{path}` |" not in texts.get(ORIGINAL_PATHS, ""):
+            fail(f"{ORIGINAL_PATHS} doesn't map {original} to {path}")
 
 
 def expected_signature(secret, t, body):

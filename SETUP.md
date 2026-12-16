@@ -120,7 +120,7 @@ consent needs a person:
 2. Start the connect flow and open the Onfire consent page in a browser signed in as a
    practitioner (on staging, the test practitioner). Approve.
 3. Your callback exchanges the code for tokens. Confirm your app then calls
-   `GET /api/v1/meta/partners/me` and stores the practitioner's `partner_public_id`
+   `GET /api/partner/v1/me` and stores the practitioner's `partner_public_id`
    (`prt_…`).
 4. Ask the agent to list that practitioner's rate cards. If they come back, the connection works.
 
@@ -167,17 +167,20 @@ for a real practitioner.
 
 ## Troubleshooting
 
+Codes are the `error.code` in the response body. An integration that calls the older `/api/v1/…`
+paths gets the same errors as text in `detail`; `reference/original-paths.md` matches them up.
+
 | Symptom | Likely cause |
 |---|---|
 | Consent completes but your callback never receives a code | The redirect URL isn't registered, or doesn't match exactly (scheme, host, path). Check with Onfire. |
 | `invalid_client` from the Token URL | Wrong `client_id`/`client_secret`, or credentials for a different environment than the Token URL. |
 | 404 when exchanging the code | You called the API base instead of the Token URL. |
-| 401 `Connected App access tokens are not accepted as a session` on a documented endpoint | Usually a token from another environment. Check that the Token URL and the API base are for the same environment (both staging or both production). If they match, Onfire may have suspended the integration; it emails your contact when it does. Write to partner@onfirehealth.com. |
-| 403 on `?scope=all`: `The practitioner revoked this Connected App; they must connect it again` | The practitioner revoked your app, whether or not they've accepted the Partner Terms. They must connect it again; then use a token from that new consent. |
-| 403 on `?scope=all`, any other `detail` | Before 2026-11-22, this meant the practitioner hadn't accepted the Partner Terms. They now apply to everyone, so it shouldn't happen. Read your own invoices, and write to partner@onfirehealth.com. |
-| 429 `{"error": ...}` | Over a rate limit. The per-IP limit (100 a minute on each endpoint) is shared by every practitioner you call for from one IP address, and failed calls count. Back off, spread calls out, and use webhooks rather than polling. |
+| 401 `token_refused` on a documented endpoint | Usually a token from another environment. Check that the Token URL and the API base are for the same environment (both staging or both production). If they match, Onfire may have suspended the integration; it emails your contact when it does. Write to partner@onfirehealth.com. |
+| 403 `connection_revoked` on `?scope=all` | The practitioner revoked your app, whether or not they've accepted the Partner Terms. They must connect it again; then use a token from that new consent. |
+| 403 on `?scope=all` with a `read_all_…` code | Before 2026-11-22, this meant the practitioner hadn't accepted the Partner Terms. They now apply to everyone, so it shouldn't happen. Read your own invoices, and write to partner@onfirehealth.com. |
+| 429 `rate_limited` | Over a rate limit: 120 requests a minute per practitioner on each endpoint, or, from one IP address, 100 failed authentications or 600 requests in all a minute. Wait for `Retry-After`, spread calls out, and use webhooks rather than polling. |
 | `invalid_grant` on exchange | The code was already used, expired, or the `redirect_uri` sent doesn't match the registered one. |
-| 403 `Insufficient scope: payment-connection required` | Consent didn't include both scopes. Reconnect with `scope=payment-connection offline_access`. |
+| 403 `insufficient_scope` | The token lacks the scope named in `param`. Reconnect with `scope=payment-connection offline_access`, or with the scope it names. A write scope needs an admin of the practice to consent. |
 | No refresh token in the token response | `offline_access` was missing from the scope. |
 | Invoice list is empty | Expected until your Platform creates invoices (see "Good to know"). |
 | Webhook signature never verifies | Your framework parsed the JSON before you verified it. Verify the raw request bytes. |
