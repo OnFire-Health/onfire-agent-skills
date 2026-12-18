@@ -62,7 +62,7 @@ Each environment involves **three distinct hosts** — the **API base** (used as
 **Every API path starts with `/api/partner/v1/`.** Integrations built before December 2026 call
 the same routes at their original paths (`/api/v1/core/partner/...`, `/api/v1/meta/...`). Those
 keep working, with the same responses, and now tell a Connected App where each route moved. See
-[Versioning and deprecation](versioning.md).
+[Versioning and deprecation](https://onfirehealth.com/developers/versioning).
 
 ### Staging
 
@@ -101,7 +101,7 @@ Onfire uses the standard **authorization_code** grant via Stytch **Connected App
 This is the actionable sequence:
 
 1. Generate a random, unguessable `state` value and **persist it server-side** against whatever record represents "this practitioner is mid-connection" in your system — you'll validate it when the browser returns in step 3.
-2. Redirect the practitioner to the **authorize URL** ([§2](#environments)) with your `client_id`, `redirect_uri`, `response_type=code`, that `state`, and the requested `scope=payment-connection offline_access`. `payment-connection` grants access to every partner route, and `offline_access` is what makes Stytch return a refresh token. You can request narrower scopes instead, such as `invoices:read`; see [Scopes](authentication.md#scopes).
+2. Redirect the practitioner to the **authorize URL** ([§2](#environments)) with your `client_id`, `redirect_uri`, `response_type=code`, that `state`, and the requested `scope=payment-connection offline_access`. `payment-connection` grants access to every partner route, and `offline_access` is what makes Stytch return a refresh token. You can request narrower scopes instead, such as `invoices:read`; see [Scopes](https://onfirehealth.com/developers/authentication#scopes).
 
    For example, against staging with dummy values:
 
@@ -312,7 +312,7 @@ Onfire sends the email, you can store the `pay_url` to show in the UI for user t
 - `POST /api/partner/v1/invoices/{invoice_id}/reopen` returns an uncollectible invoice to `open` with a new pay link. `409` unless `uncollectible`.
 - `POST /api/partner/v1/invoices/{invoice_id}/mark-paid` with `{"method": "cash" | "check" | "other", "received_on": "YYYY-MM-DD", "note": "..."}` (`note` optional, up to 500 characters) records that the guest paid you outside Onfire Health. One-time invoices only, from `open` or `uncollectible`. The invoice becomes `paid` with `paid_out_of_band: true`, its pay link stops working and reminders stop; the guest is not emailed. You receive `invoice.paid` with `paid_out_of_band: true` and no `payment_reference`. Onfire Health charges no fee and pays nothing out for it, and it can't be refunded through Onfire Health. It can't be undone. `409` for a subscription invoice, an invoice a payment has already started on (including an installment plan, or the guest starting to pay in the last 30 minutes), or any other status; `422` for a `received_on` after today.
 
-Mark-uncollectible, mark-paid and reopen answer `404` until Onfire Health turns them on.
+If mark-uncollectible, mark-paid or reopen answers `404` with code `not_available`, Onfire Health has switched it off. Don't retry; contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com).
 
 **Idempotency.** `external_invoice_ref` is unique per practitioner and Platform. Re-POSTing the same `ref` returns the existing invoice (same `invoice_public_id`) with **no** duplicate and **no** second event. Use a stable ref and retry safely. Another Platform connected to the same practitioner can use the same values without colliding.
 
@@ -437,8 +437,6 @@ Two things to watch:
 
 A hosted payment page for one charge. If you already integrate Stripe Checkout, this is the same loop: create a Checkout Session server-side when the payer is ready, send them to its URL, and when they land back on your `success_url` retrieve the session and record the payment. Onfire does **not** email a pay link for this path — you send the payer to `payer_url`.
 
-Unlike the invoice routes, this path has **no trailing slash**.
-
 #### Create
 
 | Field | Type | Required | Notes |
@@ -464,7 +462,7 @@ curl -X POST "$BASE/api/partner/v1/checkout-sessions" \
   }'
 ```
 
-**Response `201`** (abridged). It carries `id` (UUID), `public_id` (`cs_…`), `payer_url` (send the payer here), `amount`, `currency`, `status: open`, `payment_status: unpaid`, and everything you authored. `amount` is the In Full total off the rate card, as a decimal string.
+**Response `201`** (abridged). It carries `id` (UUID), `public_id` (`cs_…`), `payer_url` (send the payer here), `amount`, `currency`, `status: open`, `payment_status: unpaid`, and everything you authored. `amount` is the In Full total off the rate card, as a decimal string. For a session made with an invoice it is the invoice's `amount`.
 
 ```
 {
@@ -560,8 +558,18 @@ Onfire also sends these, each opt-in by name. They aren't needed for a payment f
 | `subscription.renewal_failed` | A renewal attempt failed. Sent for each attempt. |
 | `subscription.lapsed` | The subscription ended unpaid. `lapse_cause` says why. |
 | `subscription.cancelled` | The subscription was cancelled. `cancelled_via` says by whom. |
+| `installment.paid` | An installment was paid. Sent for every installment, the first included. |
+| `installment.failed` | An installment attempt failed, or a paid bank installment was returned. Sent for each attempt. |
+| `installment.paused` | The plan was paused: collection stopped. `pause_cause` says why on card. |
+| `installment.resumed` | A paused plan was resumed. |
+| `installment.completed` | The last installment was paid. Sent after its `installment.paid`. |
+| `installment.cancelled` | The plan was cancelled. `cancelled_via` says by whom. |
 
-`subscription.*` events follow `checkout_session.*`: the app whose Checkout Session started the subscription (or, if no app did, the practitioner's own endpoint) gets the whole guest in `data.subscription.client`, as that Checkout Session named them, and every other app connected to the practice gets name and email, without `client.phone` or `checkout_session_public_id`. Every field of `client` is null when there is no Checkout Session. `data.subscription.interval` is `month` or `year`: how often the subscription renews, and so whether `amount` is a month's price or a year's. The partner API reference (`openapi.json`) has every event's payload.
+`subscription.*` events follow `checkout_session.*`: the app whose Checkout Session started the subscription (or, if no app did, the practitioner's own endpoint) gets the whole guest in `data.subscription.client`, as that Checkout Session named them, and every other app connected to the practice gets name and email, without `client.phone` or `checkout_session_public_id`. Every field of `client` is null when there is no Checkout Session. `data.subscription.interval` is `month` or `year`: how often the subscription renews, and so whether `amount` is a month's price or a year's.
+
+`installment.*` events are sent for installment plans, and are routed and carry the guest exactly as `subscription.*` events do, in `data.installment`. `installment_number` ("3 of 6" is 3) and `amount` are that installment's own, set on `paid` and `failed`. Use them, not `checkout_session.payment_paid`, which reports the plan's whole total for the first installment. A bank installment is `paid` when its debit settles, days after it started. If the bank returns a debit, you get `installment.failed` with `failure.returned: true`; if it had settled, the earlier `installment.paid` is not withdrawn. On older bank plans whose debits Plaid schedules, `installment_number` counts payments, so a late or returned installment can shift it. The partner API reference (`openapi.json`) has every event's payload.
+
+**What `checkout_session.*` `amount` means.** The retrieve and every `checkout_session.*` event carry the same `amount`. Until the session completes it is the quote: the invoice's `amount` for a session made with an invoice, else the card's price now. A discount code the payer enters is not taken off the quote. From `checkout_session.completed` on, `amount` is fixed at what the payer agreed to, after any discount code and before any card surcharge: the payment in full, a subscription's first period (`0.00` during a trial), or an installment plan's total, not one installment. A plan's total can be higher than the full price. Use the completed figure for bookkeeping; each installment's money is on its `installment.paid` event.
 
 **Unknown event types.** Onfire may add event types, and new families are opt-in by name. Store and acknowledge an event type you don't recognise, and don't act on it. Never return non-2xx for one: that only causes retries.
 
@@ -759,20 +767,20 @@ Invoice
 1. (once per practitioner) OAuth consent → store access + refresh tokens
 2. GET /api/partner/v1/me → store partner_public_id
 3. GET /api/partner/v1/rate-cards → show offerings (ref_id, price)
-4. POST /core/partner/invoices/ → 201 + pay_url; guest pays on Onfire
+4. POST /api/partner/v1/invoices → 201 + pay_url; guest pays on Onfire
 5. Receive invoice.open, then invoice.paid at your webhook endpoint
 6. Verify signature → route by partner_public_id → yours or another app's? (§7.3)
    → reconcile by external_invoice_ref (yours) or invoice_id (another app's)
 
 Checkout Session
 1–3. Same connection, practitioner, and rate card
-4. POST /core/partner/checkout-sessions → 201 + payer_url; send the payer there
+4. POST /api/partner/v1/checkout-sessions → 201 + payer_url; send the payer there
 5. Payer may return to success_url with ?checkout_session_id=cs_… (a button, not an automatic redirect)
 6. Record payment from checkout_session.payment_paid or checkout_session.payment_processing
-7. GET /core/partner/checkout-sessions/{id} to confirm; record when status is complete
+7. GET /api/partner/v1/checkout-sessions/{id} to confirm; record when status is complete
 
 Every invoice of the practitioner (once they accept the Partner Terms)
-1. GET /core/partner/invoices/?scope=all → every invoice, is_own on each
+1. GET /api/partner/v1/invoices?scope=all → every invoice, is_own on each
 2. 403 → they haven't accepted; use your own invoices (default scope)
 ```
 
@@ -789,7 +797,7 @@ Every invoice of the practitioner (once they accept the Partner Terms)
 | `422` | Validation error (missing/invalid fields), including an invoice id that isn't a UUID, or a partly filled billing address ([§6.2](#create-invoice)). |
 | `429` | Rate limited ([§10](#rate-limits)). |
 
-Under `/api/partner/v1/`, every error body is `{"error": {"type", "code", "message", "param", "request_id"}}`. **Branch on `error.code`**; `message` is for people. `request_id` is also in every response's `Request-Id` header: quote it to Onfire support. The original paths keep their old body, `{"detail": "<message>"}` (or `{"error": "<message>"}` for a `429`), with the same messages. The partner docs' [error reference](errors.md) lists every code, by endpoint.
+Under `/api/partner/v1/`, every error body is `{"error": {"type", "code", "message", "param", "request_id"}}`. **Branch on `error.code`**; `message` is for people. `request_id` is also in every response's `Request-Id` header: quote it to Onfire support. The original paths keep their old body, `{"detail": "<message>"}` (or `{"error": "<message>"}` for a `429`), with the same messages. The partner docs' [error reference](https://onfirehealth.com/developers/errors) lists every code, by endpoint.
 
 ### 9.1 OAuth error semantics
 
@@ -801,7 +809,7 @@ Because Onfire only validates the token, auth failures map to a small set of pre
 | `401` | `not_a_token` / `missing_token` | No usable credential — missing or garbled token, or a non–Connected-App token. | **Fix the header.** Send `Authorization: Bearer <access_token>`: the access token, not the refresh token or the code. Don't refresh or re-consent. |
 | `401` | `malformed_token` | The header holds something other than the practitioner's access token, or a truncated one. | **Fix the header.** Don't refresh or re-consent. |
 | `401` | `token_refused` | Most often, a token from the other environment. It is also the answer when Onfire has disabled your app or suspended the connection. | **Check** that the Token URL and the API base are for the same environment ([§2](#environments)). Don't refresh or re-consent; if they match, contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com). |
-| `403` | `insufficient_scope` (`param` names the scope) | The token is valid but lacks the route's scope (or `payment-connection`). See [Scopes](authentication.md#scopes). | **Do not retry.** Fix the grant — the practitioner must consent with the right scope. |
+| `403` | `insufficient_scope` (`param` names the scope) | The token is valid but lacks the route's scope (or `payment-connection`). See [Scopes](https://onfirehealth.com/developers/authentication#scopes). | **Do not retry.** Fix the grant — the practitioner must consent with the right scope. |
 | `403` | `connected_app_forbidden` | The endpoint isn't available to Platforms. | **Do not retry** or re-consent. |
 | `403` | `requires_standard` | The practice is on the Free plan, and your app isn't a registered Platform. Registered Platforms are never refused this way. | **Do not retry** or re-consent. The token is fine; the practitioner upgrades to Standard. |
 | `403` | `partner_unavailable` | On invoice or Checkout Session create: the practice can't take payments (not approved, or archived). | **Do not retry.** The practitioner contacts Onfire. |
@@ -817,7 +825,7 @@ Under `/api/partner/v1/`, each practitioner's connection has its own budget: **1
 
 On `429`, wait for the `Retry-After` seconds, then retry. The body is `rate_limit_error` with code `rate_limited`, and its `message` names the budget. Learn about payments from webhooks ([§7](#webhooks)) rather than by polling, and reconcile in pages with the list endpoints ([§6.3](#reading-invoices)).
 
-The original paths still have a per-IP limit of 100 requests a minute on each endpoint, shared by every practitioner you call for from that address, with the body `{ "error": "Rate limit exceeded: …" }` and no `Retry-After`. See [Rate limits](rate-limits.md). If you expect high burst volume, contact Onfire.
+The original paths still have a per-IP limit of 100 requests a minute on each endpoint, shared by every practitioner you call for from that address, with the body `{ "error": "Rate limit exceeded: …" }` and no `Retry-After`. See [Rate limits](https://onfirehealth.com/developers/rate-limits). If you expect high burst volume, contact Onfire.
 
 <a id="versioning"></a>
 ## 11. Versioning
