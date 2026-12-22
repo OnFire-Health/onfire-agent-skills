@@ -432,6 +432,24 @@ Two things to watch:
 - **Reconcile your own invoices with the default scope.** Under `?scope=all`, an `external_invoice_ref` filter can also match another app's invoice that happens to use the same reference. References are unique only within your app.
 - **A `403` on `?scope=all` for a practitioner who hasn't accepted isn't an error to retry.** Fall back to the invoices you created. If it helps your users, let the practitioner know they can accept the Partner Terms in the Onfire partner portal.
 
+<a id="checkout-invoices"></a>
+#### Invoices from a completed checkout (`source: "checkout"`)
+
+Every Checkout Session that completes with a payment also creates **one invoice**, so a sale made through any checkout path (a Checkout Session you create, a payment link, the practice's own pages) shows up with the invoices, in the API, in `invoice.*` webhooks and in the partner portal. A Checkout Session made from an invoice ([§6.2](#create-invoice)) doesn't: that invoice is already the record.
+
+Such an invoice is a receipt, not a request for payment:
+
+- **`source` is `checkout`.** Every invoice now carries `source`: `partner_api` (a Connected App created it), `partner_portal` (the practice created it in the portal) or `checkout`. It can be `null` on an invoice made another way.
+- **It is born `paid` or `processing`.** `paid` when a card paid in full; `processing` while a bank debit settles, then `paid`, or `returned` if the debit fails or the bank returns it. Its `amount` and lines are what was charged. A refund makes it `refunded`, as for any invoice. You receive `invoice.paid` or `invoice.processing` when it is created, never `invoice.open`, and no `invoice.past_due` or `invoice.due_date_changed`. A subscription or installment plan gets one invoice, for its first payment; renewals and later installments don't create invoices.
+- **Its dates are the checkout's.** `invoice_date` and `due_date` are the day the checkout completed (in the practice's time zone), on terms of Net 0. `checkout_session.completed_at` has the exact time.
+- **The guest is never emailed about it,** and no reminders are sent.
+- **`external_invoice_ref` is `checkout:` and the Checkout Session's `client_reference_id`**, or its `cs_…` when it has none. The prefix keeps it apart from the references you give invoices you create; in the rare case another invoice already has that reference, it ends in `:` and a short suffix. Find it with the list endpoint's `external_invoice_ref` filter, or by `checkout_session.public_id`.
+- **`amount` is what the payer agreed to**, after any discount code and before any card surcharge, and `rate_card_ref` is the order's first item.
+- **`line_items` lists the order**, in `position` order: one `order` line per item (`rate_card_ref`, `quantity`, `unit_price`, `line_total`), an `adjustment` line with a negative amount for a discount code, and one `fee` line per shipping or tax line. The lines sum to `amount`. `line_items` is empty on an invoice you created.
+- **Nothing on it can be changed.** It can't be voided, edited, marked uncollectible or marked paid, and its pay link isn't resent. The same holds for any invoice that is `paid` or `processing`.
+
+If you already record a sale from `checkout_session.payment_paid` (or `payment_processing`), the matching `invoice.paid` (or `invoice.processing`) is the same money. Record it once: a `checkout` invoice's `external_invoice_ref` carries the `client_reference_id` (or `cs_…`) you already hold, and a read of it names the Checkout Session in `checkout_session.public_id`. A checkout that completes as `no_payment_required` (a subscription's free trial) creates no invoice; one a discount code brings to `0.00` completes as `paid` and gets a `0.00` invoice.
+
 <a id="checkout-sessions"></a>
 ### 6.4 Checkout Sessions — `POST /api/partner/v1/checkout-sessions`
 
@@ -441,7 +459,8 @@ A hosted payment page for one charge. If you already integrate Stripe Checkout, 
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `items` | array | yes | **Exactly one** item, priced from the practitioner's rate card. Each item is `ref_id` (the rate card's string `ref_id` from §6.1) and `quantity`. There is no inline price. Sending `amount` or any unknown key is a `422`. `quantity` must be `1`, which is the default. Above 1 is a `422`: `subscription_quantity_not_one` for a subscription rate card ([§6.1](#subscription-rate-cards)), `quantity_must_be_one` for any other. The payer signs up for the subscription on the hosted page. |
+| `items` | array | yes | 1 to 20 items, each priced from the practitioner's rate card. Each item is `ref_id` (the rate card's string `ref_id` from §6.1) and `quantity`, 1 (the default) to 99. There is no inline price. Sending `amount` or any unknown key is a `422`. A session's only item may be a subscription rate card at quantity 1 ([§6.1](#subscription-rate-cards)); above 1 there is `subscription_quantity_not_one`. More than one item, a quantity above 1, or any fee line makes the session an **order** ([below](#orders)). The payer signs up for a subscription on the hosted page. |
+| `fees` | array | no | 0 to 10 shipping and tax lines you calculated, each shown to the payer and charged as you sent it ([Orders](#orders)). Omitted and `[]` are the same request. |
 | `client_reference_id` | string | no | Your booking or order id. When present, it makes create **idempotent**: the same body again returns `200` with the same session; a different body under the same key is `409`. |
 | `client` | object | no | The guest, if you know them: `name`, `email`, `phone`, all optional. |
 | `success_url` | string (URL) | no | Must be `https://`. Your own query string is preserved. See the redirect below. |
@@ -462,7 +481,7 @@ curl -X POST "$BASE/api/partner/v1/checkout-sessions" \
   }'
 ```
 
-**Response `201`** (abridged). It carries `id` (UUID), `public_id` (`cs_…`), `payer_url` (send the payer here), `amount`, `currency`, `status: open`, `payment_status: unpaid`, and everything you authored. `amount` is the In Full total off the rate card, as a decimal string. For a session made with an invoice it is the invoice's `amount`.
+**Response `201`** (abridged). It carries `id` (UUID), `public_id` (`cs_…`), `payer_url` (send the payer here), `amount`, `currency`, `status: open`, `payment_status: unpaid`, and everything you authored. `amount` is the In Full total off the rate card, as a decimal string. For a session made with an invoice it is the invoice's `amount`. Every session also carries each item's `product_name`, `unit_price` and `line_total`, the `fees` you sent, and the totals `subtotal`, `discount_amount`, `shipping_total`, `tax_total` and `fee_total` ([Orders](#orders)).
 
 ```
 {
@@ -473,7 +492,14 @@ curl -X POST "$BASE/api/partner/v1/checkout-sessions" \
   "currency": "USD",
   "status": "open",
   "payment_status": "unpaid",
-  "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1, "position": 0}],
+  "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1, "position": 0,
+             "product_name": "Initial consult", "unit_price": "2050.00", "line_total": "2050.00"}],
+  "fees": [],
+  "subtotal": "2050.00",
+  "discount_amount": "0.00",
+  "shipping_total": "0.00",
+  "tax_total": "0.00",
+  "fee_total": "0.00",
   "client_reference_id": "booking-123",
   "client": {"name": "Jane Doe", "email": "guest@example.com", "phone": null},
   "success_url": "https://app.example.com/selfbooking/123?client=abc",
@@ -485,6 +511,74 @@ curl -X POST "$BASE/api/partner/v1/checkout-sessions" \
 ```
 
 An identical retry — same `client_reference_id` and the same body — returns `200` with that same session. A different body under the same `client_reference_id` is `409`, and that includes a recalculated `expires_at` or new `metadata`: build the body once and resend it as is. There is **no list endpoint**. Keep your own `client_reference_id` → `public_id` mapping from this response if you need to find sessions later.
+
+<a id="orders"></a>
+#### Orders: several items, quantities, shipping and tax
+
+A session with more than one item, any `quantity` above 1, or any fee line is an **order**. Send one when the payer buys several products at once, or when you add shipping or tax. A session with one item at quantity 1 and no fees works exactly as before.
+
+**The rules for an order:**
+
+- **Every item is a one-time rate card with an In Full price.** A subscription card, a card with no In Full price, or an Onfire Health checkout-flow card is a `422` `order_requires_one_time`.
+- **The payer pays the whole order at once, in full.** There are no installment plans and no subscriptions on an order; the hosted page offers only payment in full.
+- **The price is fixed when you create the session.** Each item's `unit_price` is the card's In Full price at that moment. If the practitioner later changes or deactivates the card, the order stays payable at the price you were shown.
+- **Fee lines are yours.** Each is `kind` (`shipping` or `tax`), a `label` the payer sees (1 to 100 characters), an `amount` (0.00 or more, at most two decimal places; send it as a string such as `"12.50"`), and an optional `ref_id` of your own (up to 100 characters, unique within the session). Onfire Health charges the amounts as sent. It does not calculate or recalculate tax, and the payer cannot change any line.
+- **The total is at least $1.00.** Products plus fees under $1.00 is a `422` `amount_below_minimum`.
+- **Discount codes.** An order with more than one item takes no discount code. An order with one item (at any quantity, with or without fees) still takes the practitioner's codes: the code comes off that item's line total once, never off shipping or tax.
+- **Card surcharge.** When the payer pays by card, the surcharge is worked out on the whole total, shipping and tax included, as for any card payment. It is never part of `amount`.
+
+**Worked example.** Two units of one product at $120.00, one of another at $45.00, $12.50 shipping and $22.75 tax:
+
+```
+curl -X POST "$BASE/api/partner/v1/checkout-sessions" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "items": [
+      {"ref_id": "rc_7c2a91e4", "quantity": 2},
+      {"ref_id": "rc_19be03aa", "quantity": 1}
+    ],
+    "fees": [
+      {"kind": "shipping", "label": "Standard shipping (cold pack)", "amount": "12.50", "ref_id": "ship-std"},
+      {"kind": "tax", "label": "CA sales tax", "amount": "22.75"}
+    ],
+    "client_reference_id": "order-0002",
+    "client": {"name": "Jane Doe", "email": "guest@example.com"},
+    "success_url": "https://app.example.com/orders/0002/done",
+    "cancel_url": "https://app.example.com/orders/0002"
+  }'
+```
+
+The response (abridged) itemizes the order exactly as the payer sees it:
+
+```
+{
+  "amount": "320.25",
+  "currency": "USD",
+  "items": [
+    {"ref_id": "rc_7c2a91e4", "quantity": 2, "position": 0,
+     "product_name": "Peptide kit", "unit_price": "120.00", "line_total": "240.00"},
+    {"ref_id": "rc_19be03aa", "quantity": 1, "position": 1,
+     "product_name": "Bacteriostatic water", "unit_price": "45.00", "line_total": "45.00"}
+  ],
+  "fees": [
+    {"kind": "shipping", "label": "Standard shipping (cold pack)", "amount": "12.50", "ref_id": "ship-std", "position": 0},
+    {"kind": "tax", "label": "CA sales tax", "amount": "22.75", "ref_id": null, "position": 1}
+  ],
+  "subtotal": "285.00",
+  "discount_amount": "0.00",
+  "shipping_total": "12.50",
+  "tax_total": "22.75",
+  "fee_total": "35.25"
+}
+```
+
+`amount` = `subtotal` − `discount_amount` + `fee_total`: 285.00 − 0.00 + 35.25 = 320.25. The retrieve and every `checkout_session.*` webhook carry the same lines and totals, so you can reconcile the payment against your order without a second lookup. `discount_amount` stays `0.00` until the session completes; on a single-item order the payer discounted, it is then the code's amount off.
+
+**Webhooks report payment, not fulfilment.** `checkout_session.payment_paid`, `payment_processing` and `payment_failed` tell you about the money. Onfire Health doesn't know whether you've shipped an item; fulfilment is yours.
+
+**Retrying.** `fees` is part of the body that `client_reference_id` compares: the same items and fees return `200` with the same session; a changed fee line under the same `client_reference_id` is `409`.
+
+**Errors on create:** `item_count_out_of_range`, `quantity_out_of_range`, `duplicate_item` (send a card once, with a `quantity`), `order_requires_one_time`, `fee_count_out_of_range`, `invalid_fee`, and `amount_below_minimum`. See [Errors](https://onfirehealth.com/developers/errors).
 
 #### The redirect back
 
@@ -504,7 +598,7 @@ curl -X GET "$BASE/api/partner/v1/checkout-sessions/cs_MOqbx9zX" \
   -H "Accept: application/json"
 ```
 
-The body carries `status` (`open` → `complete` / `expired` / `cancelled`), `payment_status` (`unpaid` → `processing` → `paid`), `amount` / `currency`, `completed_at`, `items`, `client_reference_id`, `client`, `metadata`, and the URLs you authored. Card in full goes to `paid` synchronously; bank transfers sit in `processing` until they settle. Record the payment when `status` is `complete`, and treat `payment_status` of `processing` as pending settlement. `payment_status` can also be `no_payment_required`: the session completed with nothing charged, and no payment event follows. The [error semantics (§9)](#errors) apply here too.
+The body carries `status` (`open` → `complete` / `expired` / `cancelled`), `payment_status` (`unpaid` → `processing` → `paid`), `amount` / `currency`, `completed_at`, `items`, `fees` and the order totals ([Orders](#orders)), `client_reference_id`, `client`, `metadata`, and the URLs you authored. Card in full goes to `paid` synchronously; bank transfers sit in `processing` until they settle. Record the payment when `status` is `complete`, and treat `payment_status` of `processing` as pending settlement. `payment_status` can also be `no_payment_required`: the session completed with nothing charged, and no payment event follows. The [error semantics (§9)](#errors) apply here too.
 
 **A Checkout Session another app created.** You can retrieve it by its `id` (which its webhooks give you once the practitioner has accepted the Partner Terms). `client.name` and `client.email` reach every app the practitioner has connected. `client.phone` goes only to the app that created the session, whether or not the practitioner has accepted. So do the hosted page (`public_id`, `payer_url`), the redirect URLs, and, until the practitioner accepts, the agreements: on another app's Checkout Session they're `null` (agreements `[]`).
 
@@ -535,7 +629,7 @@ Your platform-wide webhook endpoint (the single endpoint that receives every con
 | `invoice.paid` | Payment settled. |
 | `invoice.voided` | Invoice voided. |
 | `invoice.refunded` | Payment refunded. |
-| `invoice.returned` | Payment was returned (e.g. an ACH transaction reversed after it had settled). |
+| `invoice.returned` | Payment was returned: an ACH transaction reversed after it had settled, or a one-time bank debit that failed or was returned before it settled (the invoice was `processing`). |
 | `invoice.past_due` | The invoice is still `open` the day after its due date (in the invoice's time zone). Sent once per due date. |
 | `invoice.due_date_changed` | The practitioner changed an `open` invoice's due date. `due_date` carries the new one. |
 | `invoice.marked_uncollectible` | The practitioner wrote the invoice off: status `uncollectible`, the pay link is closed. |
@@ -627,11 +721,18 @@ A versioned, Stripe-style envelope. PHI-minimal — correlation ids + money/stat
       "invoice_public_id": null,
       "amount": "2050.00",
       "currency": "USD",
-      "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1}],
+      "items": [{"ref_id": "rc_7c2a91e4", "quantity": 1, "position": 0,
+                 "product_name": "Initial consult", "unit_price": "2050.00", "line_total": "2050.00"}],
       "expires_at": "2026-06-25T17:00:00+00:00",
       "completed_at": "2026-06-24T18:00:00+00:00",
       "metadata": {"event_template_id": "123"},
-      "payer": {"client_email_matched": true}
+      "payer": {"client_email_matched": true},
+      "fees": [],
+      "subtotal": "2050.00",
+      "discount_amount": "0.00",
+      "shipping_total": "0.00",
+      "tax_total": "0.00",
+      "fee_total": "0.00"
     }
   }
 }
@@ -643,6 +744,7 @@ A few details of the bodies:
 - **Non-ASCII characters are escaped** (`café` arrives as `caf\u00e9`). This only matters if you re-serialize before verifying, which is wrong anyway ([§7.4](#signature)).
 - **`payer.client_email_matched`** is on every `checkout_session.*` event. `true`: the guest you named and the paying member have the same email. `false`: they differ; review before you treat the booking as the guest's. `null`: no answer (no guest email was given, or no member is bound yet). Only the boolean is sent, never either email.
 - **Invoice terms fields** (`payment_terms` through `uncollectible_reason`) mean what they mean on the API (§6.2). The notes reach only the app that created the invoice (or the practitioner's own endpoint); another app's copy carries `null`.
+- **Order lines and totals** (`items`, `fees`, `subtotal` through `fee_total`) are the same as on the retrieve ([Orders](#orders)). They tell you what was paid for; they say nothing about shipping or fulfilment.
 - **Field values can grow.** `payment_status` can also be `no_payment_required` ([§6.4](#checkout-sessions)). Don't assume a field holds only the values listed here.
 
 #### The `client` block
