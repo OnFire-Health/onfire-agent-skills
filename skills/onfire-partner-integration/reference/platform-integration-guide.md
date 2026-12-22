@@ -312,8 +312,6 @@ Onfire sends the email, you can store the `pay_url` to show in the UI for user t
 - `POST /api/partner/v1/invoices/{invoice_id}/reopen` returns an uncollectible invoice to `open` with a new pay link. `409` unless `uncollectible`.
 - `POST /api/partner/v1/invoices/{invoice_id}/mark-paid` with `{"method": "cash" | "check" | "other", "received_on": "YYYY-MM-DD", "note": "..."}` (`note` optional, up to 500 characters) records that the guest paid you outside Onfire Health. One-time invoices only, from `open` or `uncollectible`. The invoice becomes `paid` with `paid_out_of_band: true`, its pay link stops working and reminders stop; the guest is not emailed. You receive `invoice.paid` with `paid_out_of_band: true` and no `payment_reference`. Onfire Health charges no fee and pays nothing out for it, and it can't be refunded through Onfire Health. It can't be undone. `409` for a subscription invoice, an invoice a payment has already started on (including an installment plan, or the guest starting to pay in the last 30 minutes), or any other status; `422` for a `received_on` after today.
 
-If mark-uncollectible, mark-paid or reopen answers `404` with code `not_available`, Onfire Health has switched it off. Don't retry; contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com).
-
 **Idempotency.** `external_invoice_ref` is unique per practitioner and Platform. Re-POSTing the same `ref` returns the existing invoice (same `invoice_public_id`) with **no** duplicate and **no** second event. Use a stable ref and retry safely. Another Platform connected to the same practitioner can use the same values without colliding.
 
 <a id="reading-invoices"></a>
