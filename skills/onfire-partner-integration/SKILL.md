@@ -1,10 +1,10 @@
 ---
 name: onfire-partner-integration
-description: Build or debug a Platform integration with Onfire Health's partner API - connecting practitioners over OAuth (Stytch Connected Apps), reading rate cards, creating and reading invoices and Checkout Sessions (including every invoice of the practitioner, with guest name and email, under the Partner Terms), and receiving and verifying Onfire webhooks (X-Onfire-Webhook-Signature, invoice.*, checkout_session.* and subscription.* events). Use when someone is writing code against api.onfirehealth.com or api-stage.onfirehealth.com, or building an Onfire webhook receiver.
+description: Build or debug a Platform integration with Onfire Health's partner API - connecting practitioners over OAuth (Stytch Connected Apps), reading rate cards, creating and reading invoices and Checkout Sessions (single items, or orders with several items, shipping and tax; including every invoice of the practitioner, with guest name and email, under the Partner Terms), and receiving and verifying Onfire webhooks (X-Onfire-Webhook-Signature, invoice.*, checkout_session.*, subscription.* and installment.* events). Use when someone is writing code against api.onfirehealth.com or api-stage.onfirehealth.com, or building an Onfire webhook receiver.
 license: Apache-2.0
 metadata:
-  version: 0.5.0
-  guide: Onfire Platform Integration Guide, as revised 2026-12-14
+  version: 0.6.0
+  guide: Onfire Platform Integration Guide, as revised 2026-12-22
   guide_url: https://onfirehealth.com/developers/platform-connection
   api_version: "2026-06-01"
   partner_terms: Onfire Partner Terms of 2026-10-23, binding every practitioner from 2026-11-22
@@ -15,6 +15,12 @@ metadata:
 You are helping a developer at a **Platform**: software that hosts many practitioners and acts
 for each of them through one Onfire OAuth client. Your job is to get their integration right
 the first time, and to say plainly when something they want doesn't exist.
+
+**Practice, practitioner, partner.** A **practice** is the business on Onfire: it owns the rate
+cards and invoices. A **practitioner** is the person at that practice who connects your Platform
+and grants consent. Each token is bound to one practitioner's grant for one practice. In field
+names the practice is a **partner** (`partner_public_id`). "Partner API" and "Partner Terms" are
+proper names. Neither makes the Platform a partner.
 
 **Where the facts live.** The contract is the *Onfire Platform Integration Guide*, bundled here
 as `reference/platform-integration-guide.md` and cited below as "Guide §n". It is the same
@@ -75,14 +81,13 @@ trailing slash.
 | `POST /api/partner/v1/invoices/{invoice_id}/mark-uncollectible` | Write an `open` invoice off | `invoices:write` | §6.2 |
 | `POST /api/partner/v1/invoices/{invoice_id}/reopen` | Return an uncollectible invoice to `open`, with a new pay link | `invoices:write` | §6.2 |
 | `POST /api/partner/v1/invoices/{invoice_id}/mark-paid` | Record that the guest paid outside Onfire. **Can't be undone** | `invoices:write` | §6.2 |
-| `POST /api/partner/v1/checkout-sessions` | Create a hosted checkout | `checkout_sessions:write` | §6.4 |
+| `POST /api/partner/v1/checkout-sessions` | Create a hosted checkout: one item, or an order | `checkout_sessions:write` | §6.4 |
 | `GET /api/partner/v1/checkout-sessions/{id}` | One Checkout Session, by UUID or `cs_…` | `checkout_sessions:read` | §6.4 |
 
 `payment-connection` covers every row ("Scopes" below). The four invoice changes work only on
-invoices your app created; any other is a 404 `not_found`. Mark-uncollectible, reopen and mark-paid
-have been available since 2026-12-11. Where the Guide says they answer 404 until Onfire turns them
-on, that is out of date. A 404 `not_available` from one means Onfire has switched it off: don't
-retry, don't treat it as a missing invoice, and contact `partner@onfirehealth.com`.
+invoices your app created; any other is a 404 `not_found`. An invoice that is `paid` or `processing`
+can't be changed at all, and that includes every invoice a checkout created (`source: "checkout"`,
+Guide §6.3).
 
 **Code that calls paths starting `/api/v1/`** was built before December 2026. Those original paths
 keep working, with no removal date, but their errors, scopes and rate limits differ. Read
@@ -120,6 +125,24 @@ it differs between environments. Key on `ref_id`.
    Platform and the practitioner, so another Platform connected to the same practitioner can use
    the same numbers without colliding. There's no need to prefix them.
 
+   **Retry every other write with an `Idempotency-Key`** (Guide §9.2): the `PATCH` and the three
+   invoice actions, and creates too if you like. Use a new UUID for each write and save it before
+   sending. Reuse it only to retry that same request. A replay returns the first answer, with
+   `Idempotent-Replayed: true`. `409` `idempotency_key_in_use` means wait a few seconds and resend.
+   `409` `idempotency_key_unresolved` means read the record to see whether the write happened,
+   then send it with a new key if it didn't. `422` `idempotency_key_reused` is a bug: the same key
+   with a different request.
+
+   **An order** is a Checkout Session with more than one item, a `quantity` above 1, or any
+   `fees` line (Guide §6.4, "Orders"). It takes 1 to 20 items, at quantities from 1 to 99, and up
+   to 10 `shipping` or `tax` lines that you calculated. Onfire charges your fee lines as sent and
+   never calculates tax. Every item must be a one-time rate card with an In Full price
+   (`order_requires_one_time`). The payer pays in full: there are no installments or subscriptions
+   on an order, and an order with more than one item takes no discount code. The response, the
+   retrieve and every `checkout_session.*` event carry each line and the totals (`subtotal`,
+   `discount_amount`, `shipping_total`, `tax_total`, `fee_total`). A session with one item at
+   quantity 1 and no fees works as before.
+
    **Invoice create fields** (Guide §6.2): `ref_id`, `external_invoice_ref`, `client_email` and
    `client_name` are required. `client_phone` and `client_billing_address` are optional: leave
    them out or send `null` when you don't hold them, and never invent a placeholder phone or
@@ -154,7 +177,7 @@ Decide per practitioner and per record from what Onfire sends, never with a glob
 | `?scope=all` | 403, unless Onfire approved your app for `invoices-read-all` | Every invoice of the practitioner (below) |
 | Checkout Session read | `client.name`, `client.email`; `client.phone` only if you created it | Same |
 | Webhooks for what you created | No `client` key | Adds `client`: the guest as you supplied it, phone and address included |
-| Webhooks for what you didn't create | None, unless Onfire approved your app for `invoices-read-all` (then `invoice.*` only, no `client`) | Every `invoice.*`, `checkout_session.*` and `subscription.*` event your endpoint subscribes to, with `client` holding name and email only |
+| Webhooks for what you didn't create | None, unless Onfire approved your app for `invoices-read-all` (then `invoice.*` only, no `client`) | Every `invoice.*`, `checkout_session.*`, `subscription.*` and `installment.*` event your endpoint subscribes to, with `client` holding name and email only |
 
 **Reading every invoice.** With `?scope=all`, each invoice carries `is_own`. Yours
 (`is_own: true`) are whole. Another app's or the portal's (`is_own: false`) carry
@@ -178,17 +201,17 @@ handling" says what to do for each.
 **Telling your records from others'.** Webhooks for records you didn't create reach the same
 endpoint as yours. The sign is a null id: on an invoice event, `invoice_public_id` is null
 and `invoice_id` (UUID) identifies the invoice. On a Checkout Session event, `public_id` is null
-and `id` identifies the session. On a subscription event, `checkout_session_public_id` is null
-and `id` identifies the subscription. Never match such an event's `external_invoice_ref` or
+and `id` identifies the session. On a subscription or installment event,
+`checkout_session_public_id` is null and `id` identifies the subscription or the plan. Never match such an event's `external_invoice_ref` or
 `client_reference_id` against your own keys. They are the other app's keys, and the same
 value can belong to one of your records. Those events start once Onfire has seen your app
 act for that practitioner: a record you created, or any API call with their token (call
 `GET /api/partner/v1/me` right after connecting, as in Build order step 3).
 
 **`client` is absent, not null, while the gate is closed.** Its presence on an invoice or
-Checkout Session or subscription event is the signal that the gate is open. Within it, a field
-you may not see is null. On a `subscription.*` event, `client` is the guest the Checkout Session it
-began from named, and every field is null when there was none.
+Checkout Session, subscription or installment event is the signal that the gate is open. Within
+it, a field you may not see is null. On a `subscription.*` or `installment.*` event, `client` is the
+guest the Checkout Session it began from named, and every field is null when there was none.
 
 **Phone and address can be null on your own records too.** They're optional on create (Guide §6.2),
 so `client_phone`, `client_billing_address`, `client.phone` and `client.billing_address` are
@@ -262,7 +285,8 @@ request only the scopes in the endpoint table, plus `offline_access`:
   write scopes are left out of the token and the rest are granted. Check the token's `scope`
   claim after consent.
 - **They also decide which events you get for records you didn't create:** `invoice.*` needs
-  `invoices:read`; `checkout_session.*` and `subscription.*` need `checkout_sessions:read`.
+  `invoices:read`; `checkout_session.*`, `subscription.*` and `installment.*` need
+  `checkout_sessions:read`.
 - **They don't work on the original paths,** which accept only `payment-connection`.
 
 Connections made with `payment-connection` need no change.
@@ -281,11 +305,29 @@ subscribe the endpoint to `checkout_session.*` explicitly if you use Checkout Se
 `checkout_session.completed`, `.expired`, `.cancelled`, `.payment_failed` and
 `.agreement_accepted`, and a `subscription.*` family (`enrolled`, `renewed`, `renewal_failed`,
 `lapsed`, `cancelled`), which reaches every connected app as `checkout_session.*` does, with the
-guest in `client`. Each is opt-in by name. The `invoice.*` family includes `past_due`,
+guest in `client`. An `installment.*` family (`paid`, `failed`, `paused`, `resumed`, `completed`,
+`cancelled`) reports installment plans, routed the same way, in `data.installment`. Each is
+opt-in by name. The `invoice.*` family includes `past_due`,
 `due_date_changed`, `marked_uncollectible` and `reopened` (Guide §7.2). An `invoice.paid` with
 `paid_out_of_band: true` was paid outside Onfire: it has no `payment_reference`, and Onfire pays
 nothing out for it. A subscription event's `interval` (`month` or `year`) says what its `amount`
-covers. `fixtures/` has a body for every one.
+covers. On `installment.paid` and `installment.failed`, `installment_number` and `amount` are that
+installment's own: record each installment's money from `installment.paid`, never from
+`checkout_session.payment_paid`, which carries the plan's whole total. A returned bank installment
+arrives as `installment.failed` with `failure.returned: true`, and the earlier `installment.paid`
+is not withdrawn. `fixtures/` has a body for every one.
+
+**One sale, two events: record it once.** Since 2026-12-22, every Checkout Session that completes
+with a payment also creates an invoice (`source: "checkout"`, Guide §6.3), unless the session
+was made from an invoice. You receive
+`invoice.paid` or `invoice.processing` for the new invoice. That is the same money as the session's
+`checkout_session.payment_paid` or `payment_processing`. A receiver that records revenue from both
+counts the sale twice. Match them before recording: the invoice's `external_invoice_ref` is
+`checkout:` followed by your `client_reference_id` (or the session's `cs_…` when it had none), and
+a read of the invoice names the session in `checkout_session.public_id`. A subscription or
+installment plan gets an invoice for its first payment only. Every invoice now carries `source`
+(`partner_api`, `partner_portal`, `checkout` or null), and `line_items`, which lists a checkout
+invoice's order and is empty on one you created.
 
 The receiver, in this order:
 
@@ -299,8 +341,8 @@ The receiver, in this order:
    5xx so Onfire retries.
 5. Process from your store, never from an in-memory queue alone: a worker takes rows not yet
    marked processed, applies each idempotently and marks it processed in the same transaction.
-   Route by the `partner_public_id` in `data.invoice`, `data.checkout_session` or
-   `data.subscription`, then
+   Route by the `partner_public_id` in `data.invoice`, `data.checkout_session`,
+   `data.subscription` or `data.installment`, then
    tell your records from others' by the null id ("The Partner Terms"), and update state by
    `status`, not by arrival order.
 
@@ -332,6 +374,6 @@ requirement, not an optimization.
 | `reference/original-paths.md` | The paths used before `/api/partner/v1/`: where each moved, and how their errors, scopes and limits differ |
 | `reference/not-available.md` | What doesn't exist yet, and what to say when asked |
 | `fixtures/` | A real signed delivery for every event Onfire sends, as the app that created the record receives it today, and `manifest.json` |
-| `fixtures/other-app/` | Each `invoice.*`, `checkout_session.*` and `subscription.*` event as another connected app receives it |
+| `fixtures/other-app/` | Each `invoice.*`, `checkout_session.*`, `subscription.*` and `installment.*` event as another connected app receives it |
 | `fixtures/gate-closed/` | The same events as the creating app received them while the sharing gate was closed: no `client` |
 | `vectors/signature.json` | Language-agnostic verification cases and a dedupe case |

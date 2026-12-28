@@ -72,12 +72,12 @@ worker, on a schedule and when woken:
 
 ## Processing
 
-- Route by the `partner_public_id` in `data.invoice`, `data.checkout_session` or
-  `data.subscription`.
+- Route by the `partner_public_id` in `data.invoice`, `data.checkout_session`,
+  `data.subscription` or `data.installment`.
 - **Then decide whose record it is.** Once a practitioner accepts the Partner Terms, events for
   records other apps created arrive here too (SKILL.md, "The Partner Terms"). A null
   `invoice_public_id` on an invoice event, a null `public_id` on a Checkout Session event, or a
-  null `checkout_session_public_id` on a subscription event means it isn't yours. Key it on `invoice_id` or `id`, never on its `external_invoice_ref` or
+  null `checkout_session_public_id` on a subscription or installment event means it isn't yours. Key it on `invoice_id` or `id`, never on its `external_invoice_ref` or
   `client_reference_id`: those are the other app's keys and can equal one of yours. Store it
   even if your product doesn't use it yet, so the history is complete.
 - **A `client` block is personal data.** Store it as such, or drop the fields the product
