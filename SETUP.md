@@ -101,7 +101,9 @@ The Guide is bundled as Markdown (`reference/platform-integration-guide.md`), so
 read it without web access.
 
 **Updating.** The skill's version is `metadata.version` in `SKILL.md`. Releases are listed at
-https://github.com/OnFire-Health/onfire-agent-skills/releases, each with what changed. To update,
+https://github.com/OnFire-Health/onfire-agent-skills/releases, each with what changed. When your
+agent starts Onfire work with network access, it checks for a newer version and tells you if there
+is one. It never updates the skill without asking. To update,
 **delete the old folder first**, then copy the new one in its place (files a release drops would
 otherwise linger), and start a new session.
 
