@@ -10,6 +10,7 @@ For each skill under skills/, and the onfire-partner-integration skill in partic
 - the skill names only the Platform contract's endpoints, and names all of them; the paths they had
   before December 2026 appear only in reference/original-paths.md, each beside its new one;
 - every reference/, fixtures/ or vectors/ file the text points to exists;
+- SKILL.md tells the agent to check latest.json for a newer version of this skill;
 - every fixture's bytes are the bytes Onfire signed (manifest sha256 and signature header);
 - a reference verifier, written from reference/receiver.md, gives every case in
   vectors/signature.json its expected result.
@@ -45,6 +46,8 @@ CONTRACT_PATHS = {
     "/api/partner/v1/checkout-sessions/{id}": "/api/v1/core/partner/checkout-sessions/{id}",
 }
 ORIGINAL_PATHS = "reference/original-paths.md"
+# Published with every release (scripts/release.py). It is how an installed copy learns it is old.
+LATEST_JSON = "https://github.com/OnFire-Health/onfire-agent-skills/releases/latest/download/latest.json"
 # A bare prefix ("/api/partner/v1/", "/api/v1/") names no route.
 API_PATH = re.compile(r"/api/(?:partner/)?v\d+/[A-Za-z0-9_\-/{}]+")
 BARE_SERVICE_PATH = re.compile(r"(?<![\w/.-])/(?:core|meta)/[A-Za-z0-9_\-/{}]+")
@@ -120,6 +123,12 @@ def check_partner_text():
     for path, original in CONTRACT_PATHS.items():
         if f"| `{original}` | `{path}` |" not in texts.get(ORIGINAL_PATHS, ""):
             fail(f"{ORIGINAL_PATHS} doesn't map {original} to {path}")
+
+
+def check_update_check():
+    skill = (PARTNER / "SKILL.md").read_text(encoding="utf-8")
+    if LATEST_JSON not in skill or f'skills["{PARTNER.name}"].version' not in skill:
+        fail("SKILL.md doesn't tell the agent to check latest.json for a newer version")
 
 
 def expected_signature(secret, t, body):
@@ -200,6 +209,7 @@ def main():
         check_frontmatter(skill)
     if PARTNER in skills:
         check_partner_text()
+        check_update_check()
         check_fixtures()
         check_vectors()
         check_errata_escaping()
