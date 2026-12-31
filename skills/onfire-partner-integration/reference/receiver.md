@@ -72,12 +72,12 @@ worker, on a schedule and when woken:
 
 ## Processing
 
-- Route by the `partner_public_id` in `data.invoice`, `data.checkout_session` or
-  `data.subscription`.
+- Route by the `partner_public_id` in `data.invoice`, `data.checkout_session`,
+  `data.subscription` or `data.installment`.
 - **Then decide whose record it is.** Once a practitioner accepts the Partner Terms, events for
   records other apps created arrive here too (SKILL.md, "The Partner Terms"). A null
   `invoice_public_id` on an invoice event, a null `public_id` on a Checkout Session event, or a
-  null `checkout_session_public_id` on a subscription event means it isn't yours. Key it on `invoice_id` or `id`, never on its `external_invoice_ref` or
+  null `checkout_session_public_id` on a subscription or installment event means it isn't yours. Key it on `invoice_id` or `id`, never on its `external_invoice_ref` or
   `client_reference_id`: those are the other app's keys and can equal one of yours. Store it
   even if your product doesn't use it yet, so the history is complete.
 - **A `client` block is personal data.** Store it as such, or drop the fields the product
@@ -102,6 +102,18 @@ worker, on a schedule and when woken:
   another way outside Onfire. There is no `payment_reference` and no payout from Onfire, so don't
   reconcile it against one.
 - Money is a decimal string (`"2050.00"`). Parse it as a decimal, never a float.
+- **Orders** (SKILL.md, "Orders: several items, paid in full or over time"). Store `items`,
+  `fees` and, once the session completes, `payment_option`, `amount_due_today`,
+  `total_over_time` and `schedule` from `checkout_session.*` events. On an order paid over
+  time `amount` is the price in full, not what the payer will pay. Never fulfil an item, or an
+  invoice line, with `removed_by_client: true`. An `invoice.*` event's `line_items` follow the
+  same rule; its `amount` on an order paid over time is the total over time, and `invoice.paid`
+  then reports only today's payment.
+- **Installments.** Book each installment's money from `installment.paid` (`installment_number`,
+  `amount`). An `installment.failed` with `failure.retries_exhausted: true` is the last attempt
+  Onfire makes on its own; the plan can still continue. `installment.cancelled` ends the plan,
+  whoever cancelled it (`cancelled_via`), including a practice voiding the plan from the Onfire
+  partner portal: stop expecting further installments.
 
 ## Proving it: the vectors
 
@@ -119,9 +131,9 @@ asserts the result. If their verifier returns only true/false, assert `valid`. T
 
 `fixtures/<event type>.json` are real signed request bodies, one for every event type Onfire
 sends, as the app that created the record receives them today: with the sharing gate open,
-as it is for every practitioner since 2026-11-22, so invoice, Checkout Session and
-subscription events carry `client`. Each has its own `timestamp`. For every `invoice.*`, `checkout_session.*` and
-`subscription.*` event there are two more copies: `fixtures/other-app/` as another connected app receives it,
+as it is for every practitioner since 2026-11-22, so invoice, Checkout Session, subscription
+and installment events carry `client`. Each has its own `timestamp`. For every `invoice.*`,
+`checkout_session.*`, `subscription.*` and `installment.*` event there are two more copies: `fixtures/other-app/` as another connected app receives it,
 and `fixtures/gate-closed/` as the creating app received it while the gate was closed (no
 `client`). The manifest's `sharing_gate` (`open` or `closed`) and `recipient`
 (`creating_app` or `other_app`) say which is which. Test all three: an other-app event must
@@ -132,4 +144,12 @@ trailing newline to a file. With the clock set to `timestamp` and the test secre
 POST each body to the handler with its header and assert the stored row and the resulting state
 change.
 
-The test secret is published and only signs these files. Never configure it outside tests.
+The Checkout Session fixtures are a single item at quantity 1, so `payment_option`,
+`amount_due_today` and `total_over_time` are null, `schedule` is empty and no line is
+`removable`; the invoice fixtures have no `line_items`. To test an order paid over time or a
+removed line, build the body from the worked example in Guide §6.4 and sign it in the test
+yourself (`"{t}."` + body, HMAC-SHA256 with the test secret), alongside the fixtures, not in
+place of them.
+
+The test secret is published and only signs these files and your own test bodies. Never
+configure it outside tests.

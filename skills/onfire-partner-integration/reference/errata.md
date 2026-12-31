@@ -2,8 +2,18 @@
 
 The Guide bundled here (`platform-integration-guide.md`, the Markdown
 https://onfirehealth.com/developers/platform-connection is built from) corrects every earlier
-erratum and covers the Partner Terms. None is open. If you find the Guide and the running API
-disagreeing, tell `partner@onfirehealth.com`, and trust what the API does.
+erratum and covers the Partner Terms. Three passages written before orders could be paid over
+time haven't caught up with the section that says they can; they are open below. If you find the
+Guide and the running API disagreeing, tell `partner@onfirehealth.com`, and trust what the API
+does.
+
+## Open errata
+
+| | Where | What the Guide says | What is true |
+|---|---|---|---|
+| E17 | §6.4, "Orders", "The rules for an order" | The payer pays the whole order at once, in full; no installment plans on an order; the hosted page offers only payment in full | An order whose items include exactly one rate card sold in installments, at quantity 1, can be paid in full or over time ("Paying an order over time", further down §6.4). An order with two or more such items is paid in full only |
+| E18 | §7.2, "What `checkout_session.*` `amount` means" | From completion, `amount` is an installment plan's total | True for a single installment-plan item at quantity 1 with no fees. On an order paid over time, `amount` stays the price in full; the plan-inclusive figure is `total_over_time`, and today's payment is `amount_due_today` (§6.4) |
+| E19 | §6.3, "Invoices from a completed checkout" | The invoice's `amount` and lines are what was charged | On an order paid over time the invoice's `amount` is the total over time and the item paid in installments is listed at its installment total; what has been charged so far is `amount_paid` (§6.4, "Invoices for an order paid over time") |
 
 ## Retired errata
 

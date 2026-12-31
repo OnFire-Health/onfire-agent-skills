@@ -138,7 +138,9 @@ requires it to pass the signature test vectors shipped with the skill before cal
    redirect or bot check in front.
 2. Send that URL to partner@onfirehealth.com. If you use Checkout Sessions, ask for
    `checkout_session.payment_processing` and `checkout_session.payment_paid` **by name**; by
-   default you only get `invoice.*`.
+   default you only get `invoice.*`. If your payers can pay an order over time, ask for the
+   `installment.*` events by name too: each installment's money arrives only on
+   `installment.paid`.
 3. Store the `whsec_…` signing secret Onfire sends back, and ask Onfire for a test delivery
    (`webhook.ping`).
 

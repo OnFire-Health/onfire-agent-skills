@@ -205,6 +205,10 @@ curl "$BASE/api/partner/v1/rate-cards" -H "Authorization: Bearer $ACCESS_TOKEN"
     "full_price_only": false,
     "selling_mode": "finite",
     "subscription_price": null,
+    "sells": "service",
+    "default_shipping_amount": null,
+    "default_tax_amount": null,
+    "default_tax_label": null,
     "created_at": "2026-06-01T12:00:00Z",
     "updated_at": "2026-06-01T12:00:00Z"
   },
@@ -238,6 +242,13 @@ Use the `ref_id` when creating an invoice or a Checkout Session. You display the
 - **`ongoing`**: a **subscription**. The member is charged `subscription_price` **every month until they cancel**. `full_price` carries the same figure so a price column is never blank, but it is a monthly charge, not a one-time price: check `selling_mode` before labelling it. `installments_price` and `duration` are always `null`.
 
 To sell a subscription, create a Checkout Session for it ([§6.4](#checkout-sessions)) with `quantity` 1. A subscription rate card can't be invoiced yet ([§6.2](#create-invoice)).
+
+<a id="goods-rate-cards"></a>
+#### Goods rate cards
+
+`sells` says what a rate card sells: **`goods`** (a physical item, such as a device) or **`service`** (everything else, and every card made before the field). A goods card is always paid in full: its `installments_price` and `duration` are `null`, and it is never `ongoing`. To list only one kind, add `?sells=goods` or `?sells=service` to the list request.
+
+A goods card may carry the practice's usual shipping and tax for it: `default_shipping_amount`, `default_tax_amount` and `default_tax_label`. They prefill the shipping and tax when the practice sends the card from the Onfire partner app. They are **not** added to a Checkout Session or invoice you create: send your own `fees` lines ([Orders](#orders)), using these figures if you like. Onfire collects the tax the practice supplies and doesn't calculate it. All three are `null` on a service card.
 
 To fetch one rate card by its `ref_id`: `GET /api/partner/v1/rate-cards/ref/{ref_id}`.
 
@@ -572,11 +583,105 @@ The response (abridged) itemizes the order exactly as the payer sees it:
 
 `amount` = `subtotal` − `discount_amount` + `fee_total`: 285.00 − 0.00 + 35.25 = 320.25. The retrieve and every `checkout_session.*` webhook carry the same lines and totals, so you can reconcile the payment against your order without a second lookup. `discount_amount` stays `0.00` until the session completes; on a single-item order the payer discounted, it is then the code's amount off.
 
+**Paying an order over time.** When exactly one item of an order is a rate card sold in installments, at quantity 1, the payer chooses: pay in full, or pay over time. Over time, today's payment covers every other item, the fee lines and the first installment, and the remaining installments are charged monthly to the same card, or debited from the same bank account. The installment price and term are the card's when you created the session; a later change to the card doesn't change them. Once the session completes, four fields say how it was paid:
+
+| Field | Paid in full | Paid over time |
+|---|---|---|
+| `payment_option` | `in_full` | `over_time` |
+| `amount` | the order's price | the order's price paid in full (unchanged by how it was paid) |
+| `amount_due_today` | the order's price | today's one payment |
+| `schedule` | empty | each later installment's `date` and `amount` |
+| `total_over_time` | null | `amount_due_today` plus every installment in `schedule` |
+
+For example, an order whose price paid in full is $2,600.00, paid over time, reads `amount` `2600.00`, `amount_due_today` `1080.00`, five `schedule` entries of `400.00`, and `total_over_time` `3080.00`. To track the balance, add each `installment.paid` amount to `amount_due_today` and compare it with `total_over_time`. Every figure is before any card surcharge. Before completion `payment_option`, `amount_due_today` and `total_over_time` are null and `schedule` is empty, and `amount` is the quote.
+
+A bank payment completes the session as `payment_processing` and becomes `payment_paid` when it clears. If today's bank payment fails or is returned, the remaining installments are cancelled with nothing more owed: you receive `installment.failed` (`failure.returned: true`, `installment_number: 1`) and then `installment.cancelled`. An order with two or more items sold in installments is paid in full only. A single item at quantity 1 with no fee lines keeps the options it always had, and its `payment_option` stays null.
+
+**Each installment's `status`.** Every `schedule` entry also carries `status`: `scheduled` (not yet charged), `processing` (being charged, or a bank debit that hasn't cleared), `paid`, `failed`, or `cancelled` (it will not be charged). The `installment.*` webhooks tell you as each one changes; a retrieve shows where each stands.
+
+**Lines the payer may remove, and fees that belong to a line.** Two optional fields on create:
+
+- `items[].removable` (default `false`): the payer may take this line out of the order. At least one item must stay non-removable; marking every item removable is a `422` `all_items_removable`.
+- `fees[].item_ref`: the `ref_id` of the item this fee belongs to, such as the shipping and tax of a device. A value that isn't the `ref_id` of one of the order's items is a `422` `invalid_fee`. Omit it for a fee on the whole order.
+
+Both come back on the retrieve and on every `checkout_session.*` event, as `items[].removable` (always present, `false` unless you set it) and `fees[].item_ref` (null when the fee belongs to the whole order). They are part of the body that `client_reference_id` compares, but only when set, so a body without them hashes as before. 
+**When the payer removes a line.** On the hosted page the payer can remove a line marked `removable` before paying, and add it back. Removing a line also removes the fees that belong to it, and every figure is repriced: `amount`, the payment options and, for an invoice sent from the portal, the invoice's `amount`. Removing the one item paid over time leaves the order paid in full only. Once the payer has accepted a payment agreement or a payment has started, the order can no longer change.
+
+- The removed line stays in `items` with `removed_by_client: true`, at its price. It is not part of `amount`, and its fees are gone from `fees`. Every other item reads `removed_by_client: false`. The field is on the retrieve and every `checkout_session.*` event.
+- An invoice keeps the removed line, and the fees that belonged to it, in `line_items` with `removed_by_client: true`. The lines without it add up to the invoice's `amount`, which is what the client paid. So the amount paid can be lower than the amount first sent.
+- The purchase email lists each removed line: "Not purchased: Garmin Forerunner 265, removed by client". Don't ship it.
+
+For the Foundation order below, removing the wearable makes it $2,320.00 paid in full, or $800.00 today and then 5 × $400.00 over time.
+
+**Worked example: an order paid in full or over time.** A practice's Foundation order: labs at $400.00; a wearable at $249.99 that the client may remove, with $12.00 shipping and $18.01 tax that belong to it; and a membership at $1,920.00 paid in full, or $2,400.00 over 6 monthly installments.
+
+```
+curl -X POST "$BASE/api/partner/v1/checkout-sessions" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "items": [
+      {"ref_id": "rc_labs", "quantity": 1},
+      {"ref_id": "rc_watch", "quantity": 1, "removable": true},
+      {"ref_id": "rc_membership", "quantity": 1}
+    ],
+    "fees": [
+      {"kind": "shipping", "label": "Shipping", "amount": "12.00", "item_ref": "rc_watch"},
+      {"kind": "tax", "label": "Sales tax", "amount": "18.01", "item_ref": "rc_watch"}
+    ],
+    "client_reference_id": "order-0003",
+    "success_url": "https://app.example.com/orders/0003/done"
+  }'
+```
+
+- **Paid in full:** $400.00 + $249.99 + $1,920.00 + $30.01 = **$2,600.00**, in one payment. `amount_due_today` `2600.00`, `schedule` empty.
+- **Paid over time:** **$1,080.00 today** (labs, wearable, its shipping and tax, and the first $400.00 installment), then **$400.00 × 5** monthly; **$3,080.00 in total over time**. `amount` stays `2600.00`. Nothing renews after the last installment.
+
+The completed event for the over-time choice (abridged):
+
+```
+{
+  "payment_option": "over_time",
+  "amount": "2600.00",
+  "amount_due_today": "1080.00",
+  "total_over_time": "3080.00",
+  "items": [
+    {"ref_id": "rc_labs", "quantity": 1, "unit_price": "400.00", "line_total": "400.00", "removable": false, "removed_by_client": false},
+    {"ref_id": "rc_watch", "quantity": 1, "unit_price": "249.99", "line_total": "249.99", "removable": true, "removed_by_client": false},
+    {"ref_id": "rc_membership", "quantity": 1, "unit_price": "1920.00", "line_total": "1920.00", "removable": false, "removed_by_client": false}
+  ],
+  "fees": [
+    {"kind": "shipping", "label": "Shipping", "amount": "12.00", "item_ref": "rc_watch"},
+    {"kind": "tax", "label": "Sales tax", "amount": "18.01", "item_ref": "rc_watch"}
+  ],
+  "schedule": [
+    {"date": "2027-02-15", "amount": "400.00", "status": "scheduled"},
+    {"date": "2027-03-15", "amount": "400.00", "status": "scheduled"},
+    {"date": "2027-04-15", "amount": "400.00", "status": "scheduled"},
+    {"date": "2027-05-15", "amount": "400.00", "status": "scheduled"},
+    {"date": "2027-06-15", "amount": "400.00", "status": "scheduled"}
+  ]
+}
+```
+
+**Invoices for an order paid over time.** A practice can also send such an order from the partner portal as an invoice, with a due date and reminders. Its `line_items` list the order up front, and until it is paid its `amount` is the order's price paid in full. An invoice's `amount` is what the client agreed to pay, so when the client chooses to pay over time it becomes the total over time, and the product paid in installments is listed at its installment total; the other lines are unchanged and still sum to `amount`. The same holds for the `checkout` invoice Onfire Health records when an order sent as a checkout link is paid over time. `amount_paid` on the invoice read is what has been paid so far, before any card surcharge; the schedule collects the rest. For the Foundation order:
+
+| Invoice | Paid in full | Paid over time, by card | Paid over time, by bank |
+|---|---|---|---|
+| `amount` | `2600.00` | `3080.00` | `3080.00` |
+| Membership line | `1920.00` | `2400.00` | `2400.00` |
+| `status` when today's payment is taken | `paid` | `paid` | `processing`, then `paid` when the debit settles |
+| `amount_paid` then | `2600.00` | `1080.00` | `0.00`, then `1080.00` |
+| `amount_paid` after each installment | | adds `400.00` | adds `400.00` |
+
+An installment refunded or charged back no longer counts toward `amount_paid`, though its `schedule` entry stays `paid` because it is not collected again; a returned bank debit no longer counts until it is collected. Rescheduling the debits moves no money, so `amount_paid` doesn't change.
+
+The invoice read carries the same `payment_option` and `schedule` (with each installment's `status`) as the Checkout Session; before it is paid, and on any invoice not paid through a checkout, `payment_option` is null and `schedule` is empty. `invoice.*` events carry `amount` and `line_items` but not `payment_option`, `schedule` or `amount_paid`: an `invoice.paid` for `3080.00` on an order paid over time reports today's payment, and each later one arrives as an `installment.*` event. Later changes the practice makes to its rate cards don't change an invoice already sent.
+
 **Webhooks report payment, not fulfilment.** `checkout_session.payment_paid`, `payment_processing` and `payment_failed` tell you about the money. Onfire Health doesn't know whether you've shipped an item; fulfilment is yours.
 
 **Retrying.** `fees` is part of the body that `client_reference_id` compares: the same items and fees return `200` with the same session; a changed fee line under the same `client_reference_id` is `409`.
 
-**Errors on create:** `item_count_out_of_range`, `quantity_out_of_range`, `duplicate_item` (send a card once, with a `quantity`), `order_requires_one_time`, `fee_count_out_of_range`, `invalid_fee`, and `amount_below_minimum`. See [Errors](https://onfirehealth.com/developers/errors).
+**Errors on create:** `item_count_out_of_range`, `quantity_out_of_range`, `duplicate_item` (send a card once, with a `quantity`), `order_requires_one_time`, `fee_count_out_of_range`, `invalid_fee`, `all_items_removable`, and `amount_below_minimum`. See [Errors](https://onfirehealth.com/developers/errors).
 
 #### The redirect back
 
@@ -659,7 +764,7 @@ Onfire also sends these, each opt-in by name. They aren't needed for a payment f
 
 `subscription.*` events follow `checkout_session.*`: the app whose Checkout Session started the subscription (or, if no app did, the practitioner's own endpoint) gets the whole guest in `data.subscription.client`, as that Checkout Session named them, and every other app connected to the practice gets name and email, without `client.phone` or `checkout_session_public_id`. Every field of `client` is null when there is no Checkout Session. `data.subscription.interval` is `month` or `year`: how often the subscription renews, and so whether `amount` is a month's price or a year's.
 
-`installment.*` events are sent for installment plans, and are routed and carry the guest exactly as `subscription.*` events do, in `data.installment`. `installment_number` ("3 of 6" is 3) and `amount` are that installment's own, set on `paid` and `failed`. Use them, not `checkout_session.payment_paid`, which reports the plan's whole total for the first installment. A bank installment is `paid` when its debit settles, days after it started. If the bank returns a debit, you get `installment.failed` with `failure.returned: true`; if it had settled, the earlier `installment.paid` is not withdrawn. On older bank plans whose debits Plaid schedules, `installment_number` counts payments, so a late or returned installment can shift it. The partner API reference (`openapi.json`) has every event's payload.
+`installment.*` events are sent for installment plans, and are routed and carry the guest exactly as `subscription.*` events do, in `data.installment`. `installment_number` ("3 of 6" is 3) and `amount` are that installment's own, set on `paid` and `failed`. Use them, not `checkout_session.payment_paid`, which reports the plan's whole total for the first installment. A bank installment is `paid` when its debit settles, days after it started. If the bank returns a debit, you get `installment.failed` with `failure.returned: true`; if it had settled, the earlier `installment.paid` is not withdrawn. When Onfire Health has used up its retries for an installment, that `installment.failed` has `failure.retries_exhausted: true` and lists every attempt in `failure.attempts`; nothing more is tried on its own, and your Primary Contact is emailed once. On older bank plans whose debits Plaid schedules, `installment_number` counts payments, so a late or returned installment can shift it. The partner API reference (`openapi.json`) has every event's payload.
 
 **What `checkout_session.*` `amount` means.** The retrieve and every `checkout_session.*` event carry the same `amount`. Until the session completes it is the quote: the invoice's `amount` for a session made with an invoice, else the card's price now. A discount code the payer enters is not taken off the quote. From `checkout_session.completed` on, `amount` is fixed at what the payer agreed to, after any discount code and before any card surcharge: the payment in full, a subscription's first period (`0.00` during a trial), or an installment plan's total, not one installment. A plan's total can be higher than the full price. Use the completed figure for bookkeeping; each installment's money is on its `installment.paid` event.
 
@@ -905,7 +1010,7 @@ Because Onfire only validates the token, auth failures map to a small set of pre
 
 | HTTP | `code` (`message`) | What it means | What to do |
 |---|---|---|---|
-| `401` | `expired_token` (`OAuth access token expired`) | The access token's `exp` has passed. | **Refresh** the access token and retry the request once. |
+| `401` | `expired_token` (`OAuth access token expired`) | The access token's `exp` has passed, even if its signing key is no longer published. | **Refresh** the access token and retry the request once. |
 | `401` | `not_a_token` / `missing_token` | No usable credential — missing or garbled token, or a non–Connected-App token. | **Fix the header.** Send `Authorization: Bearer <access_token>`: the access token, not the refresh token or the code. Don't refresh or re-consent. |
 | `401` | `malformed_token` | The header holds something other than the practitioner's access token, or a truncated one. | **Fix the header.** Don't refresh or re-consent. |
 | `401` | `token_refused` | Most often, a token from the other environment. It is also the answer when Onfire has disabled your app or suspended the connection. | **Check** that the Token URL and the API base are for the same environment ([§2](#environments)). Don't refresh or re-consent; if they match, contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com). |
@@ -916,7 +1021,7 @@ Because Onfire only validates the token, auth failures map to a small set of pre
 | `403` | `unresolved_partner` | The token's organization isn't linked to an Onfire practice. | **Do not retry.** Contact [partner@onfirehealth.com](mailto:partner@onfirehealth.com). |
 | `403` | `connection_revoked` | `?scope=all` with a token issued before the practitioner disconnected your app. | **Do not retry.** The practitioner must connect your app again, which issues a new token. |
 
-**Rule of thumb:** `401` `expired_token` ⇒ refresh and retry once; any other `401` ⇒ fix the header or the environment, without refreshing or re-consenting; `403` ⇒ scope/consent problem (fix the grant, don't retry). If the refresh fails, or the retry gets a second `401`, the connection needs the practitioner to consent again; never loop. All `401` responses include a `WWW-Authenticate: Bearer` header.
+**Rule of thumb:** `401` `expired_token` ⇒ refresh and retry once; any other `401` ⇒ fix the header or the environment, without refreshing or re-consenting; `403` ⇒ scope/consent problem (fix the grant, don't retry). If the refresh fails, or the retry gets a second `expired_token`, the connection needs the practitioner to consent again; if the retry gets `token_refused`, follow its row instead. Never loop. All `401` responses include a `WWW-Authenticate: Bearer` header.
 
 <a id="idempotency-key"></a>
 ### 9.2 Retrying a write safely: `Idempotency-Key`
