@@ -4,7 +4,7 @@ description: Build or debug a Platform integration with Onfire Health's partner 
 license: Apache-2.0
 metadata:
   version: 0.6.0
-  guide: Onfire Platform Integration Guide, as revised 2026-12-31
+  guide: Onfire Platform Integration Guide, as revised 2027-01-01
   guide_url: https://onfirehealth.com/developers/platform-connection
   api_version: "2026-06-01"
   partner_terms: Onfire Partner Terms of 2026-10-23, binding every practitioner from 2026-11-22
@@ -227,9 +227,11 @@ installment is `1` of `5` in the example). So to track the balance, add each `in
 `amount` to `amount_due_today` and compare the sum with `total_over_time`; nothing is counted
 twice. Or read the invoice's `amount_paid` (below), which does the sum for you. A bank payment
 completes the session as `payment_processing` and becomes `payment_paid` when it clears. If
-today's bank payment fails or is returned, the plan ends with nothing more owed:
-`installment.failed` (`failure.returned: true`, `installment_number: 1`, for today's payment),
-then `installment.cancelled`.
+today's bank payment fails or is returned, the plan ends with nothing more owed. Today's payment
+is not an installment, so no `installment.failed` is sent for it: you get `invoice.returned` on
+the order's invoice, as for an order paid in full, then `installment.cancelled` with `failure`
+set (`code`, `returned: true`) and `installment_number` and `amount` null. `installment_number`
+`1` is always the first `schedule` entry.
 
 **Lines the payer removed.** Until the payer accepts a payment agreement or a payment starts,
 they can remove a `removable` line and add it back. Every figure is repriced without it and its
@@ -256,7 +258,10 @@ Checkout Session gets (Guide §6.3):
   events: paid toward `amount` so far, before any surcharge. Over time by card, `1080.00` that day and `400.00` more per settled
   installment; by bank, `0.00` while today's debit is `processing`. A refunded or charged-back
   installment stops counting (its `schedule` entry stays `paid`); a rescheduled debit changes
-  nothing. Paid in full: `amount` once `paid`, else `0.00`.
+  nothing. Paid in full: `amount` once `paid`, else `0.00`. An invoice paid by an installment
+  plan (a single item paid in installments) is `paid` from the first installment, and its
+  `amount_paid` is what the plan has collected so far (net of refunds, chargebacks and returned
+  debits), not its whole `amount`.
 - **`payment_option` and `schedule`**, on reads only, as on the Checkout Session that paid it;
   null and `[]` until then and on any invoice not paid through a checkout.
 - An `invoice.paid` for an order paid over time carries the over-time `amount` (`3080.00`) but
@@ -420,20 +425,23 @@ the guest exactly as `subscription.*` does, in `data.installment`. Each is opt-i
 Onfire: it has no `payment_reference`, and Onfire pays nothing out for it. A subscription event's `interval` (`month` or `year`) says what its `amount`
 covers.
 
-**Installments** (Guide §7.2). `installment_number` ("3 of 6" is 3) and `amount` are that
-installment's own: book money from `installment.paid`, not from `checkout_session.payment_paid`
+**Installments** (Guide §7.2). `installment_number` ("3 of 6" is 3, never above
+`installments_total`, also after a reschedule) and `amount` are that installment's own: book money from `installment.paid`, not from `checkout_session.payment_paid`
 or `invoice.paid`. On an order paid over time, `installment.paid` comes only for the `schedule`
 entries, numbered from `1`; today's payment has none ("Orders"). A bank installment is `paid`
 when its debit settles; a returned debit is an `installment.failed` with
 `failure.returned: true`, and an earlier `installment.paid` is not withdrawn. `installment.failed` is sent for each failed attempt. When Onfire has stopped
-retrying one on its own, `failure.retries_exhausted` is `true` and `failure.attempts` lists every
-attempt (`attempted_at`, `code`); otherwise `attempts` is null. The installment is still owed,
+trying one on its own (its retries are used up, or the bank returned its debit for good),
+`failure.retries_exhausted` is `true` and `failure.attempts` lists every attempt, each debit
+included, oldest first (`attempted_at`, `code`); otherwise `attempts` is null. The installment is still owed,
 and Onfire emails the practice's Primary Contact once. From the Onfire partner portal the
-practice then either continues (one more attempt, or a pay link to the client) or **voids the
-plan**, which stops collecting that installment and the rest. A voided plan arrives as
+practice then, where the plan allows it, either continues (one more attempt, or a pay link to
+the client) or **voids the plan**, which stops collecting that installment and the rest. A debit
+the bank returned is not tried again from the same account. A voided plan arrives as
 `installment.cancelled` with `cancelled_via: "partner_portal"`, like any cancel from the portal;
 there is no separate event, and no API call to do it. After `installment.cancelled` nothing more
-is collected on that plan. On an order paid over time, each `schedule` entry's `status` on the
+is collected on that plan. Its `failure` is null, except on an order paid over time whose payment
+today did not arrive ("Orders"). On an order paid over time, each `schedule` entry's `status` on the
 Checkout Session and invoice reads shows where each installment stands.
 
 `fixtures/` has a body for every one.

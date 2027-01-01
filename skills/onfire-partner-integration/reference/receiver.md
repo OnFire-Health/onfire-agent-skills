@@ -111,7 +111,9 @@ worker, on a schedule and when woken:
   then reports only today's payment.
 - **Installments.** Book each installment's money from `installment.paid` (`installment_number`,
   `amount`). On an order paid over time it is sent only for the `schedule` entries; the first
-  installment is in today's payment, reported by `checkout_session.*` events. An `installment.failed` with `failure.retries_exhausted: true` is the last attempt
+  installment is in today's payment, reported by `checkout_session.*` events. If today's
+  payment fails, that arrives as `invoice.returned`, then `installment.cancelled` with `failure`
+  set and no `installment_number`. An `installment.failed` with `failure.retries_exhausted: true` is the last attempt
   Onfire makes on its own; the plan can still continue. `installment.cancelled` ends the plan,
   whoever cancelled it (`cancelled_via`), including a practice voiding the plan from the Onfire
   partner portal: stop expecting further installments.
