@@ -21,9 +21,8 @@ as `reference/platform-integration-guide.md` and cited below as "Guide §n". It 
 Markdown the page at https://onfirehealth.com/developers/platform-connection is built from, as
 of the revision in this file's frontmatter. Read the section before writing code against it. The
 Guide covers the Partner Terms (Guide §1.1); "The Partner Terms" below summarises them. Where
-the Guide and this skill disagree, **this skill wins**. `reference/errata.md` lists three open
-errata, where older Guide passages contradict its section on orders paid over time, and maps
-the errata numbers earlier versions cited to the Guide sections that now cover them.
+the Guide and this skill disagree, **this skill wins**. No erratum is open; `reference/errata.md`
+maps the errata numbers earlier versions cited to the Guide sections that now cover them.
 
 ## Check for a newer version
 
@@ -206,24 +205,31 @@ paid in full only. Once the session completes:
 | `payment_option` | `in_full` | `over_time` |
 | `amount` | the order's price | still the order's price **in full** |
 | `amount_due_today` | the order's price | today's one payment |
-| `schedule` | `[]` | installments 2 to N: `date`, `amount`, `status` |
+| `schedule` | `[]` | each later installment: `date`, `amount`, `status` |
 | `total_over_time` | null | `amount_due_today` plus every `schedule` amount |
 
 Before completion `payment_option`, `amount_due_today` and `total_over_time` are null, `schedule`
-is empty, and `amount` is the quote. For example, an order of `2600.00` in full paid over time reads `amount_due_today` `1080.00`, five
-`schedule` entries of `400.00`, and `total_over_time` `3080.00`. Every figure is before any card
-surcharge. `schedule[].status` is `scheduled`, `processing`, `paid`, `failed` or `cancelled`. Don't
-treat `amount` as what the payer will pay on an order paid over time: that is `total_over_time`.
-This differs from a single installment-plan item at quantity 1, whose completed `amount` is the
-plan's total (Guide §7.2).
+is empty, and `amount` is the quote. For example, an order of `2600.00` in full paid over time
+reads `amount_due_today` `1080.00` (which includes the first installment), five `schedule`
+entries of `400.00`, and `total_over_time` `3080.00`. Every figure is before any card surcharge.
+`schedule[].status` is `scheduled`, `processing`, `paid`, `failed` or `cancelled`; `cancelled` means
+the installments ended. If the debits are rescheduled, `schedule` lists the installments still owed on their new
+dates in place of the old ones, so the same installment never appears twice; an entry doesn't
+turn `cancelled` because it moved. Don't treat `amount` as what the payer will pay on an order
+paid over time: that is `total_over_time`. This differs from a single installment-plan item at
+quantity 1, whose completed `amount` is the plan's total (Guide §7.2).
 
-Track installments with `installment.*` events ("Receiving webhooks"). Installment 1 is inside
-`amount_due_today`, so if you add `installment.paid` amounts to it, count only those for the
-installments in `schedule` (number 2 on). Or read the invoice's `amount_paid` (below). A bank
-payment completes the session as `payment_processing` and becomes `payment_paid` when it clears.
-If today's bank payment fails or is returned, the plan ends with nothing more owed:
-`installment.failed` (`failure.returned: true`, `installment_number: 1`), then
-`installment.cancelled`.
+Track installments with `installment.*` events ("Receiving webhooks"). Today's payment, first
+installment included, is reported only by `checkout_session.*` events: it never sends an
+`installment.paid`. `installment.paid` is sent once for each `schedule` entry, and its
+`installment_number` and `installments_total` count `schedule` entries (the first later
+installment is `1` of `5` in the example). So to track the balance, add each `installment.paid`
+`amount` to `amount_due_today` and compare the sum with `total_over_time`; nothing is counted
+twice. Or read the invoice's `amount_paid` (below), which does the sum for you. A bank payment
+completes the session as `payment_processing` and becomes `payment_paid` when it clears. If
+today's bank payment fails or is returned, the plan ends with nothing more owed:
+`installment.failed` (`failure.returned: true`, `installment_number: 1`, for today's payment),
+then `installment.cancelled`.
 
 **Lines the payer removed.** Until the payer accepts a payment agreement or a payment starts,
 they can remove a `removable` line and add it back. Every figure is repriced without it and its
@@ -416,9 +422,10 @@ covers.
 
 **Installments** (Guide §7.2). `installment_number` ("3 of 6" is 3) and `amount` are that
 installment's own: book money from `installment.paid`, not from `checkout_session.payment_paid`
-or `invoice.paid`. A bank installment is `paid` when its debit settles; a returned debit is an
-`installment.failed` with `failure.returned: true`, and an earlier `installment.paid` is not
-withdrawn. `installment.failed` is sent for each failed attempt. When Onfire has stopped
+or `invoice.paid`. On an order paid over time, `installment.paid` comes only for the `schedule`
+entries, numbered from `1`; today's payment has none ("Orders"). A bank installment is `paid`
+when its debit settles; a returned debit is an `installment.failed` with
+`failure.returned: true`, and an earlier `installment.paid` is not withdrawn. `installment.failed` is sent for each failed attempt. When Onfire has stopped
 retrying one on its own, `failure.retries_exhausted` is `true` and `failure.attempts` lists every
 attempt (`attempted_at`, `code`); otherwise `attempts` is null. The installment is still owed,
 and Onfire emails the practice's Primary Contact once. From the Onfire partner portal the
@@ -471,7 +478,7 @@ requirement, not an optimization.
 | File | Use it for |
 |---|---|
 | `reference/platform-integration-guide.md` | The contract (Guide); also at https://onfirehealth.com/developers/platform-connection |
-| `reference/errata.md` | Open errata (E17 to E19: orders paid over time), and where each erratum earlier versions cited now lives in the Guide |
+| `reference/errata.md` | Where each erratum earlier versions cited now lives in the Guide (none is open) |
 | `reference/receiver.md` | Webhook receiver details, pseudocode, and how to run the vectors |
 | `reference/original-paths.md` | The paths used before `/api/partner/v1/`: where each moved, and how their errors, scopes and limits differ |
 | `reference/not-available.md` | What doesn't exist yet, and what to say when asked |
