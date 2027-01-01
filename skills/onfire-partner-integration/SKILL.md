@@ -442,7 +442,8 @@ the bank returned is not tried again from the same account. A voided plan arrive
 there is no separate event, and no API call to do it. After `installment.cancelled` nothing more
 is collected on that plan. Its `failure` is null, except on an order paid over time whose payment
 today did not arrive ("Orders"). On an order paid over time, each `schedule` entry's `status` on the
-Checkout Session and invoice reads shows where each installment stands.
+Checkout Session and invoice reads shows where each installment stands; after a void, every entry
+not yet paid, the missed one included, reads `cancelled`.
 
 `fixtures/` has a body for every one.
 
