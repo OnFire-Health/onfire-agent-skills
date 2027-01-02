@@ -198,7 +198,9 @@ means the request is wrong: fix it, don't retry it as is.
 installments, at quantity 1, the payer chooses on the hosted page. Over time, today's payment
 covers every other item, the fee lines and the first installment; the rest are charged monthly to
 the same card or debited from the same bank account. An order with two or more such items is
-paid in full only. Once the session completes:
+paid in full only. Paying over time needs the client's identity check, which happens in the
+Onfire Payment App when they choose it; the API can't collect or skip it, and no field or webhook
+reports it (Guide, "The client's identity check"). Once the session completes:
 
 | Field | Paid in full | Paid over time |
 |---|---|---|
@@ -303,7 +305,7 @@ same reference.
 who hadn't accepted gave a 403 on it unless Onfire had approved your app for
 `invoices-read-all`. Now the only 403 that `?scope=all` adds is the revoke below. If you get
 one of the three `read_all_…` refusals (see "Calling the API: token handling"), don't
-retry: fall back to your own invoices and tell `partner@onfirehealth.com`. The revoke is
+retry: fall back to your own invoices and tell `partners@onfirehealth.com`. The revoke is
 checked only on `?scope=all` too, so your own reads still work after it; see below for what
 to do. These three refuse your own reads as well, so falling back won't help:
 `insufficient_scope`, `requires_standard` and `unresolved_partner`. "Calling the API: token
@@ -354,7 +356,7 @@ with a token issued before the revoke is a 403 `connection_revoked`. They must c
     holds something other than the practitioner's access token, or a truncated one.
   - `token_refused`: usually a token from another environment. Check that the Token URL and the API
     base match. If they do, Onfire may have disabled your app or suspended the connection. Stop
-    retrying and contact `partner@onfirehealth.com`.
+    retrying and contact `partners@onfirehealth.com`.
 - On **403**, don't retry and don't refresh. What to do depends on the code:
   - `insufficient_scope`: `param` names the scope the route needs. Re-run consent requesting it;
     for a write scope, an admin of the practice must consent.
@@ -366,7 +368,7 @@ with a token issued before the revoke is a 403 `connection_revoked`. They must c
     Don't show `reason` to the payer.
   - `connection_revoked`: the token predates a revoke. Only a token from a new consent works.
   - `unresolved_partner`: the organization isn't linked to an Onfire practice. Tell
-    `partner@onfirehealth.com`.
+    `partners@onfirehealth.com`.
   - `read_all_scope_missing`, `read_all_not_approved`, `read_all_revoked`: only on `?scope=all`,
     and not expected since 2026-11-22. See "The Partner Terms".
 - On **429** `rate_limited`: wait at least the `Retry-After` seconds, then retry with jitter. The
@@ -391,7 +393,7 @@ with a token issued before the revoke is a 403 `connection_revoked`. They must c
 `payment-connection` covers every call and is the default choice. An app that needs less can
 request only the scopes in the endpoint table, plus `offline_access`:
 
-- **Onfire must offer them to your app first.** Email `partner@onfirehealth.com` before
+- **Onfire must offer them to your app first.** Email `partners@onfirehealth.com` before
   requesting them.
 - **Write scopes need an admin.** If a member who isn't an admin of the practice consents, the
   write scopes are left out of the token and the rest are granted. Check the token's `scope`
@@ -406,7 +408,7 @@ Connections made with `payment-connection` need no change.
 ## Receiving webhooks
 
 There is **one endpoint per Platform**, registered by Onfire on request: email
-`partner@onfirehealth.com` with the receiver URL (Guide §7.1). The partner-portal Developer
+`partners@onfirehealth.com` with the receiver URL (Guide §7.1). The partner-portal Developer
 page registers the practitioner's own endpoint, not yours. Until Onfire registers your
 endpoint, events for what you create go to the practitioner's endpoint if they have one, so get
 yours registered before creating anything for a real practitioner. While the sharing gate is

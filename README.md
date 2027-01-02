@@ -38,7 +38,7 @@ server and arrive here by pull request. Don't edit them by hand: the fixtures ar
 - **A problem with the skill, or a question about it:** open an
   [issue](https://github.com/OnFire-Health/onfire-agent-skills/issues). See
   [`CONTRIBUTING.md`](CONTRIBUTING.md).
-- **Your integration, credentials or account:** partner@onfirehealth.com.
+- **Your integration, credentials or account:** partners@onfirehealth.com.
 - **A security issue:** see [`SECURITY.md`](SECURITY.md). Please don't open a public issue.
 
 ## Releases
