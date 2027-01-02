@@ -20,9 +20,9 @@ Please include:
 - the Guide section or API response involved, if you know it.
 
 **Never paste secrets, access tokens, webhook signing secrets or real people's details** into an
-issue. The repository is public. Redact them, or write to partner@onfirehealth.com instead.
+issue. The repository is public. Redact them, or write to partners@onfirehealth.com instead.
 
 ## Not for issues
 
-- **Your integration, credentials or account:** partner@onfirehealth.com.
+- **Your integration, credentials or account:** partners@onfirehealth.com.
 - **Security issues:** [`SECURITY.md`](SECURITY.md).

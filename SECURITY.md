@@ -20,4 +20,4 @@ it.
 
 Never commit your Onfire `client_secret`, access tokens or webhook signing secret, and never
 paste them into an issue or an agent prompt you share. If one is exposed, write to
-partner@onfirehealth.com to have it replaced.
+partners@onfirehealth.com to have it replaced.

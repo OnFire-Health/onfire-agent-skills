@@ -3,7 +3,7 @@
 The Guide bundled here (`platform-integration-guide.md`, the Markdown
 https://onfirehealth.com/developers/platform-connection is built from) corrects every earlier
 erratum and covers the Partner Terms. None is open. If you find the Guide and the running API
-disagreeing, tell `partner@onfirehealth.com`, and trust what the API does.
+disagreeing, tell `partners@onfirehealth.com`, and trust what the API does.
 
 ## Retired errata
 

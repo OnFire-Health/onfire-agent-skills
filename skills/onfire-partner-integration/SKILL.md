@@ -1,10 +1,10 @@
 ---
 name: onfire-partner-integration
-description: Build or debug a Platform integration with Onfire Health's partner API - connecting practitioners over OAuth (Stytch Connected Apps), reading rate cards, creating and reading invoices and Checkout Sessions (including every invoice of the practitioner, with guest name and email, under the Partner Terms), and receiving and verifying Onfire webhooks (X-Onfire-Webhook-Signature, invoice.*, checkout_session.* and subscription.* events). Use when someone is writing code against api.onfirehealth.com or api-stage.onfirehealth.com, or building an Onfire webhook receiver.
+description: Build or debug a Platform integration with Onfire Health's partner API - connecting practitioners over OAuth (Stytch Connected Apps), reading rate cards, creating and reading invoices and Checkout Sessions (orders of several items with shipping and tax, paid in full or over time, and every invoice of the practitioner, with guest name and email, under the Partner Terms), and receiving and verifying Onfire webhooks (X-Onfire-Webhook-Signature, invoice.*, checkout_session.*, subscription.* and installment.* events). Use when someone is writing code against api.onfirehealth.com or api-stage.onfirehealth.com, or building an Onfire webhook receiver.
 license: Apache-2.0
 metadata:
-  version: 0.5.0
-  guide: Onfire Platform Integration Guide, as revised 2026-12-14
+  version: 0.6.0
+  guide: Onfire Platform Integration Guide, as revised 2027-01-01
   guide_url: https://onfirehealth.com/developers/platform-connection
   api_version: "2026-06-01"
   partner_terms: Onfire Partner Terms of 2026-10-23, binding every practitioner from 2026-11-22
@@ -21,8 +21,8 @@ as `reference/platform-integration-guide.md` and cited below as "Guide §n". It 
 Markdown the page at https://onfirehealth.com/developers/platform-connection is built from, as
 of the revision in this file's frontmatter. Read the section before writing code against it. The
 Guide covers the Partner Terms (Guide §1.1); "The Partner Terms" below summarises them. Where
-the Guide and this skill disagree, **this skill wins**. `reference/errata.md` maps the errata
-numbers earlier versions cited to the Guide sections that now cover them; none is open.
+the Guide and this skill disagree, **this skill wins**. No erratum is open; `reference/errata.md`
+maps the errata numbers earlier versions cited to the Guide sections that now cover them.
 
 ## Check for a newer version
 
@@ -86,7 +86,7 @@ trailing slash.
 | Call | Purpose | Scope | Guide |
 |---|---|---|---|
 | `GET /api/partner/v1/me` | Resolve the practitioner's `partner_public_id` once per connection | any below | §5 |
-| `GET /api/partner/v1/rate-cards` | List the practitioner's rate cards | `rate_cards:read` | §6.1 |
+| `GET /api/partner/v1/rate-cards` | List the practitioner's rate cards; `?sells=goods` or `?sells=service` lists one kind | `rate_cards:read` | §6.1 |
 | `GET /api/partner/v1/rate-cards/ref/{ref_id}` | One rate card by `ref_id` | `rate_cards:read` | §6.1 |
 | `POST /api/partner/v1/invoices` | Create an invoice; Onfire emails the guest a pay link | `invoices:write` | §6.2 |
 | `GET /api/partner/v1/invoices` | List or reconcile invoices (`status`, `external_invoice_ref`); `?scope=all` lists every invoice of the practitioner | `invoices:read` | §6.3, "The Partner Terms" |
@@ -95,14 +95,13 @@ trailing slash.
 | `POST /api/partner/v1/invoices/{invoice_id}/mark-uncollectible` | Write an `open` invoice off | `invoices:write` | §6.2 |
 | `POST /api/partner/v1/invoices/{invoice_id}/reopen` | Return an uncollectible invoice to `open`, with a new pay link | `invoices:write` | §6.2 |
 | `POST /api/partner/v1/invoices/{invoice_id}/mark-paid` | Record that the guest paid outside Onfire. **Can't be undone** | `invoices:write` | §6.2 |
-| `POST /api/partner/v1/checkout-sessions` | Create a hosted checkout | `checkout_sessions:write` | §6.4 |
+| `POST /api/partner/v1/checkout-sessions` | Create a hosted checkout: one item, or an order of several with shipping and tax | `checkout_sessions:write` | §6.4 |
 | `GET /api/partner/v1/checkout-sessions/{id}` | One Checkout Session, by UUID or `cs_…` | `checkout_sessions:read` | §6.4 |
 
 `payment-connection` covers every row ("Scopes" below). The four invoice changes work only on
 invoices your app created; any other is a 404 `not_found`. Mark-uncollectible, reopen and mark-paid
-have been available since 2026-12-11. Where the Guide says they answer 404 until Onfire turns them
-on, that is out of date. A 404 `not_available` from one means Onfire has switched it off: don't
-retry, don't treat it as a missing invoice, and contact `partner@onfirehealth.com`.
+have been available since 2026-12-11 and are always on. Code written for the `404`
+`not_available` they once documented can drop that branch: no route answers it any more.
 
 **Code that calls paths starting `/api/v1/`** was built before December 2026. Those original paths
 keep working, with no removal date, but their errors, scopes and rate limits differ. Read
@@ -130,6 +129,11 @@ it differs between environments. Key on `ref_id`.
 3. **Resolve the practitioner** with `GET /api/partner/v1/me`. Do not decode
    `partner_public_id` from the token; the token doesn't carry it (Guide §5).
 4. **Read rate cards** and show them; the practitioner sets prices, the Platform never does.
+   `sells` says whether a card sells `goods` (a physical item, such as a device) or a `service`
+   (every card made before the field). A goods card is always paid in full: no installment plan,
+   never `ongoing`. Its `default_shipping_amount`, `default_tax_amount` and `default_tax_label`
+   only prefill the practice's own sends in the Onfire partner app; they are never added to what
+   you create, so send your own `fees` lines (Guide §6.1, "Goods rate cards").
 5. **Charge**: an invoice (Onfire emails the pay link) or a Checkout Session (you send the payer to
    `payer_url`). Both are idempotent on your own key: `external_invoice_ref` for invoices,
    `client_reference_id` for Checkout Sessions. Use a stable key and retry safely. For an
@@ -139,6 +143,10 @@ it differs between environments. Key on `ref_id`.
    body once and resend it as is. Keys are scoped to your
    Platform and the practitioner, so another Platform connected to the same practitioner can use
    the same numbers without colliding. There's no need to prefix them.
+
+   **Several items, or shipping and tax**, make a Checkout Session an **order**, which the payer
+   can also pay over time. See "Orders: several items, paid in full or over time" below before
+   writing one.
 
    **Invoice create fields** (Guide §6.2): `ref_id`, `external_invoice_ref`, `client_email` and
    `client_name` are required. `client_phone` and `client_billing_address` are optional: leave
@@ -155,6 +163,114 @@ it differs between environments. Key on `ref_id`.
    `payment_terms` and `due_date` are null on invoices created before terms existed.
 6. **Receive webhooks**, the record of truth for payment state (Guide §7). See below.
 7. **Reconcile** with the read endpoints when you suspect a missed event (Guide §6.3).
+
+## Orders: several items, paid in full or over time
+
+Guide §6.4 ("Orders") is the contract; read it before writing an order. A Checkout Session with
+more than one item, a `quantity` above 1, or any `fees` line is an **order**. A single item at
+quantity 1 with no fees works as it always has, and every field below reads null, empty or
+`false` on it.
+
+**Creating one.** `items` holds 1 to 20 `{ref_id, quantity}` (quantity 1 to 99, each `ref_id`
+once); there is no inline price, and each `unit_price` is fixed from the rate card when you
+create the session. `fees` holds 0 to 10 shipping or tax lines you calculated (`kind`, `label`,
+`amount` as a decimal string, an optional `ref_id` of your own); Onfire charges them as sent and
+never calculates tax. Two optional fields:
+
+- `items[].removable` (default `false`): the payer may take this line out on the hosted page.
+  At least one item must stay non-removable.
+- `fees[].item_ref`: the `ref_id` of the item the fee belongs to (a device's shipping and tax,
+  say). Omit it for a fee on the whole order. When the payer removes the item, its fees go too.
+
+Both come back on the create response, the retrieve and every `checkout_session.*` event
+(`removable` always present, `item_ref` null for a whole-order fee). Like `fees`, they are part
+of the body that `client_reference_id` compares, but only when set: adding `removable: true`
+under an existing key is a 409, and a body without them matches as before.
+
+Create errors to handle (all 422, branch on `error.code`): `item_count_out_of_range`,
+`quantity_out_of_range`, `duplicate_item` (send a card once with a `quantity`),
+`order_requires_one_time` (an `ongoing` card, or one with no price in full, in an order),
+`fee_count_out_of_range`, `invalid_fee` (a bad fee line, including an `item_ref` that names no
+item of the order), `all_items_removable` and `amount_below_minimum` (under $1.00 in all). Each
+means the request is wrong: fix it, don't retry it as is.
+
+**Pay in full or Pay over time.** When exactly one item of an order is a rate card sold in
+installments, at quantity 1, the payer chooses on the hosted page. Over time, today's payment
+covers every other item, the fee lines and the first installment; the rest are charged monthly to
+the same card or debited from the same bank account. An order with two or more such items is
+paid in full only. Paying over time needs the client's identity check, which happens in the
+Onfire Payment App when they choose it; the API can't collect or skip it, and no field or webhook
+reports it (Guide, "The client's identity check"). Once the session completes:
+
+| Field | Paid in full | Paid over time |
+|---|---|---|
+| `payment_option` | `in_full` | `over_time` |
+| `amount` | the order's price | still the order's price **in full** |
+| `amount_due_today` | the order's price | today's one payment |
+| `schedule` | `[]` | each later installment: `date`, `amount`, `status` |
+| `total_over_time` | null | `amount_due_today` plus every `schedule` amount |
+
+Before completion `payment_option`, `amount_due_today` and `total_over_time` are null, `schedule`
+is empty, and `amount` is the quote. For example, an order of `2600.00` in full paid over time
+reads `amount_due_today` `1080.00` (which includes the first installment), five `schedule`
+entries of `400.00`, and `total_over_time` `3080.00`. Every figure is before any card surcharge.
+`schedule[].status` is `scheduled`, `processing`, `paid`, `failed` or `cancelled`; `cancelled` means
+the installments ended. If the debits are rescheduled, `schedule` lists the installments still owed on their new
+dates in place of the old ones, so the same installment never appears twice; an entry doesn't
+turn `cancelled` because it moved. Don't treat `amount` as what the payer will pay on an order
+paid over time: that is `total_over_time`. This differs from a single installment-plan item at
+quantity 1, whose completed `amount` is the plan's total (Guide §7.2).
+
+Track installments with `installment.*` events ("Receiving webhooks"). Today's payment, first
+installment included, is reported only by `checkout_session.*` events: it never sends an
+`installment.paid`. `installment.paid` is sent once for each `schedule` entry, and its
+`installment_number` and `installments_total` count `schedule` entries (the first later
+installment is `1` of `5` in the example). So to track the balance, add each `installment.paid`
+`amount` to `amount_due_today` and compare the sum with `total_over_time`; nothing is counted
+twice. Or read the invoice's `amount_paid` (below), which does the sum for you. A bank payment
+completes the session as `payment_processing` and becomes `payment_paid` when it clears. If
+today's bank payment fails or is returned, the plan ends with nothing more owed. Today's payment
+is not an installment, so no `installment.failed` is sent for it: you get `invoice.returned` on
+the order's invoice, as for an order paid in full, then `installment.cancelled` with `failure`
+set (`code`, `returned: true`) and `installment_number` and `amount` null. `installment_number`
+`1` is always the first `schedule` entry.
+
+**Lines the payer removed.** Until the payer accepts a payment agreement or a payment starts,
+they can remove a `removable` line and add it back. Every figure is repriced without it and its
+fees. Removing the one item paid over time leaves the order paid in full only. On the retrieve
+and on `checkout_session.*` events the line stays in `items` with `removed_by_client: true`, at
+its price but outside `amount`, and its fees are gone from `fees`. **Never fulfil a line with
+`removed_by_client: true`.** Webhooks report payment, not fulfilment; shipping is yours.
+
+**Invoices for orders.** Your own invoices carry one rate card and no `line_items`; you can't
+create a multi-line invoice or an over-time invoice through the API. You will see such invoices
+on `?scope=all` reads and other-app `invoice.*` events, and as the `checkout` invoice every paid
+Checkout Session gets (Guide §6.3):
+
+- **`line_items`** list the order: one `order` line per item, an `adjustment` line for a discount
+  code, one `fee` line per fee. A practice can send an order from a Program in the Onfire partner
+  app as an invoice (`source: partner_portal`) or a checkout link; its lines and product names
+  are the ones it was sent with, whatever later happens to the rate card. Every line carries
+  `removed_by_client`; a removed line and its fees stay listed at their price and are not part of
+  `amount`, so the amount paid can be lower than the amount first sent.
+- **`amount`** is what the client agreed to pay. Until it is paid, an order's price in full;
+  paid over time, the **total over time** (`3080.00` in the example), with the item paid in
+  installments listed at its installment total so the counted lines still sum to `amount`.
+- **`amount_paid`**, on every invoice response (reads, create and the invoice actions), not on
+  events: paid toward `amount` so far, before any surcharge. Over time by card, `1080.00` that day and `400.00` more per settled
+  installment; by bank, `0.00` while today's debit is `processing`. A refunded or charged-back
+  installment stops counting (its `schedule` entry stays `paid`); a rescheduled debit changes
+  nothing. Paid in full: `amount` once `paid`, else `0.00`. An invoice paid by an installment
+  plan (a single item paid in installments) is `paid` from the first installment, and its
+  `amount_paid` is what the plan has collected so far (net of refunds, chargebacks and returned
+  debits), not its whole `amount`.
+- **`payment_option` and `schedule`**, on reads only, as on the Checkout Session that paid it;
+  null and `[]` until then and on any invoice not paid through a checkout.
+- An `invoice.paid` for an order paid over time carries the over-time `amount` (`3080.00`) but
+  reports today's payment; the installments follow as `installment.*` events. Don't book the
+  event's `amount` as money received.
+
+Programs themselves aren't on the API (`reference/not-available.md`).
 
 ## The Partner Terms: guest details and every invoice
 
@@ -174,7 +290,7 @@ Decide per practitioner and per record from what Onfire sends, never with a glob
 | `?scope=all` | 403, unless Onfire approved your app for `invoices-read-all` | Every invoice of the practitioner (below) |
 | Checkout Session read | `client.name`, `client.email`; `client.phone` only if you created it | Same |
 | Webhooks for what you created | No `client` key | Adds `client`: the guest as you supplied it, phone and address included |
-| Webhooks for what you didn't create | None, unless Onfire approved your app for `invoices-read-all` (then `invoice.*` only, no `client`) | Every `invoice.*`, `checkout_session.*` and `subscription.*` event your endpoint subscribes to, with `client` holding name and email only |
+| Webhooks for what you didn't create | None, unless Onfire approved your app for `invoices-read-all` (then `invoice.*` only, no `client`) | Every `invoice.*`, `checkout_session.*`, `subscription.*` and `installment.*` event your endpoint subscribes to, with `client` holding name and email only |
 
 **Reading every invoice.** With `?scope=all`, each invoice carries `is_own`. Yours
 (`is_own: true`) are whole. Another app's or the portal's (`is_own: false`) carry
@@ -189,7 +305,7 @@ same reference.
 who hadn't accepted gave a 403 on it unless Onfire had approved your app for
 `invoices-read-all`. Now the only 403 that `?scope=all` adds is the revoke below. If you get
 one of the three `read_all_…` refusals (see "Calling the API: token handling"), don't
-retry: fall back to your own invoices and tell `partner@onfirehealth.com`. The revoke is
+retry: fall back to your own invoices and tell `partners@onfirehealth.com`. The revoke is
 checked only on `?scope=all` too, so your own reads still work after it; see below for what
 to do. These three refuse your own reads as well, so falling back won't help:
 `insufficient_scope`, `requires_standard` and `unresolved_partner`. "Calling the API: token
@@ -198,17 +314,17 @@ handling" says what to do for each.
 **Telling your records from others'.** Webhooks for records you didn't create reach the same
 endpoint as yours. The sign is a null id: on an invoice event, `invoice_public_id` is null
 and `invoice_id` (UUID) identifies the invoice. On a Checkout Session event, `public_id` is null
-and `id` identifies the session. On a subscription event, `checkout_session_public_id` is null
-and `id` identifies the subscription. Never match such an event's `external_invoice_ref` or
-`client_reference_id` against your own keys. They are the other app's keys, and the same
+and `id` identifies the session. On a subscription or installment event,
+`checkout_session_public_id` is null and `id` identifies the subscription or plan. Never match
+such an event's `external_invoice_ref` or `client_reference_id` against your own keys. They are the other app's keys, and the same
 value can belong to one of your records. Those events start once Onfire has seen your app
 act for that practitioner: a record you created, or any API call with their token (call
 `GET /api/partner/v1/me` right after connecting, as in Build order step 3).
 
 **`client` is absent, not null, while the gate is closed.** Its presence on an invoice or
 Checkout Session or subscription event is the signal that the gate is open. Within it, a field
-you may not see is null. On a `subscription.*` event, `client` is the guest the Checkout Session it
-began from named, and every field is null when there was none.
+you may not see is null. On a `subscription.*` or `installment.*` event, `client` is the guest the
+Checkout Session it began from named, and every field is null when there was none.
 
 **Phone and address can be null on your own records too.** They're optional on create (Guide §6.2),
 so `client_phone`, `client_billing_address`, `client.phone` and `client.billing_address` are
@@ -233,13 +349,14 @@ with a token issued before the revoke is a 403 `connection_revoked`. They must c
   the HTTP status. Log `request_id` (also the `Request-Id` header of every response) and quote it
   to Onfire.
 - On **401** `expired_token`: refresh once and retry the request once. If the refresh fails, or
-  the retry is a second 401, the practitioner must connect again. Never loop.
+  the retry is a second `expired_token`, the practitioner must connect again. If the retry is a
+  `token_refused`, handle it as below instead. Never loop.
 - On **any other 401**, don't refresh and don't ask for re-consent; fix the cause:
   - `missing_token`, `not_a_token`, `malformed_token`: the `Authorization` header is missing, or
     holds something other than the practitioner's access token, or a truncated one.
   - `token_refused`: usually a token from another environment. Check that the Token URL and the API
     base match. If they do, Onfire may have disabled your app or suspended the connection. Stop
-    retrying and contact `partner@onfirehealth.com`.
+    retrying and contact `partners@onfirehealth.com`.
 - On **403**, don't retry and don't refresh. What to do depends on the code:
   - `insufficient_scope`: `param` names the scope the route needs. Re-run consent requesting it;
     for a write scope, an admin of the practice must consent.
@@ -251,7 +368,7 @@ with a token issued before the revoke is a 403 `connection_revoked`. They must c
     Don't show `reason` to the payer.
   - `connection_revoked`: the token predates a revoke. Only a token from a new consent works.
   - `unresolved_partner`: the organization isn't linked to an Onfire practice. Tell
-    `partner@onfirehealth.com`.
+    `partners@onfirehealth.com`.
   - `read_all_scope_missing`, `read_all_not_approved`, `read_all_revoked`: only on `?scope=all`,
     and not expected since 2026-11-22. See "The Partner Terms".
 - On **429** `rate_limited`: wait at least the `Retry-After` seconds, then retry with jitter. The
@@ -276,13 +393,14 @@ with a token issued before the revoke is a 403 `connection_revoked`. They must c
 `payment-connection` covers every call and is the default choice. An app that needs less can
 request only the scopes in the endpoint table, plus `offline_access`:
 
-- **Onfire must offer them to your app first.** Email `partner@onfirehealth.com` before
+- **Onfire must offer them to your app first.** Email `partners@onfirehealth.com` before
   requesting them.
 - **Write scopes need an admin.** If a member who isn't an admin of the practice consents, the
   write scopes are left out of the token and the rest are granted. Check the token's `scope`
   claim after consent.
 - **They also decide which events you get for records you didn't create:** `invoice.*` needs
-  `invoices:read`; `checkout_session.*` and `subscription.*` need `checkout_sessions:read`.
+  `invoices:read`; `checkout_session.*`, `subscription.*` and `installment.*` need
+  `checkout_sessions:read`.
 - **They don't work on the original paths,** which accept only `payment-connection`.
 
 Connections made with `payment-connection` need no change.
@@ -290,7 +408,7 @@ Connections made with `payment-connection` need no change.
 ## Receiving webhooks
 
 There is **one endpoint per Platform**, registered by Onfire on request: email
-`partner@onfirehealth.com` with the receiver URL (Guide §7.1). The partner-portal Developer
+`partners@onfirehealth.com` with the receiver URL (Guide §7.1). The partner-portal Developer
 page registers the practitioner's own endpoint, not yours. Until Onfire registers your
 endpoint, events for what you create go to the practitioner's endpoint if they have one, so get
 yours registered before creating anything for a real practitioner. While the sharing gate is
@@ -301,11 +419,35 @@ subscribe the endpoint to `checkout_session.*` explicitly if you use Checkout Se
 `checkout_session.completed`, `.expired`, `.cancelled`, `.payment_failed` and
 `.agreement_accepted`, and a `subscription.*` family (`enrolled`, `renewed`, `renewal_failed`,
 `lapsed`, `cancelled`), which reaches every connected app as `checkout_session.*` does, with the
-guest in `client`. Each is opt-in by name. The `invoice.*` family includes `past_due`,
-`due_date_changed`, `marked_uncollectible` and `reopened` (Guide §7.2). An `invoice.paid` with
-`paid_out_of_band: true` was paid outside Onfire: it has no `payment_reference`, and Onfire pays
-nothing out for it. A subscription event's `interval` (`month` or `year`) says what its `amount`
-covers. `fixtures/` has a body for every one.
+guest in `client`, and an `installment.*` family (`paid`, `failed`, `paused`, `resumed`,
+`completed`, `cancelled`) for installment plans and orders paid over time, routed and carrying
+the guest exactly as `subscription.*` does, in `data.installment`. Each is opt-in by name. The
+`invoice.*` family includes `past_due`, `due_date_changed`, `marked_uncollectible` and
+`reopened` (Guide §7.2). An `invoice.paid` with `paid_out_of_band: true` was paid outside
+Onfire: it has no `payment_reference`, and Onfire pays nothing out for it. A subscription event's `interval` (`month` or `year`) says what its `amount`
+covers.
+
+**Installments** (Guide §7.2). `installment_number` ("3 of 6" is 3, never above
+`installments_total`, also after a reschedule) and `amount` are that installment's own: book money from `installment.paid`, not from `checkout_session.payment_paid`
+or `invoice.paid`. On an order paid over time, `installment.paid` comes only for the `schedule`
+entries, numbered from `1`; today's payment has none ("Orders"). A bank installment is `paid`
+when its debit settles; a returned debit is an `installment.failed` with
+`failure.returned: true`, and an earlier `installment.paid` is not withdrawn. `installment.failed` is sent for each failed attempt. When Onfire has stopped
+trying one on its own (its retries are used up, or the bank returned its debit for good),
+`failure.retries_exhausted` is `true` and `failure.attempts` lists every attempt, each debit
+included, oldest first (`attempted_at`, `code`); otherwise `attempts` is null. The installment is still owed,
+and Onfire emails the practice's Primary Contact once. From the Onfire partner portal the
+practice then, where the plan allows it, either continues (one more attempt, or a pay link to
+the client) or **voids the plan**, which stops collecting that installment and the rest. A debit
+the bank returned is not tried again from the same account. A voided plan arrives as
+`installment.cancelled` with `cancelled_via: "partner_portal"`, like any cancel from the portal;
+there is no separate event, and no API call to do it. After `installment.cancelled` nothing more
+is collected on that plan. Its `failure` is null, except on an order paid over time whose payment
+today did not arrive ("Orders"). On an order paid over time, each `schedule` entry's `status` on the
+Checkout Session and invoice reads shows where each installment stands; after a void, every entry
+not yet paid, the missed one included, reads `cancelled`.
+
+`fixtures/` has a body for every one.
 
 The receiver, in this order:
 
@@ -319,8 +461,8 @@ The receiver, in this order:
    5xx so Onfire retries.
 5. Process from your store, never from an in-memory queue alone: a worker takes rows not yet
    marked processed, applies each idempotently and marks it processed in the same transaction.
-   Route by the `partner_public_id` in `data.invoice`, `data.checkout_session` or
-   `data.subscription`, then
+   Route by the `partner_public_id` in `data.invoice`, `data.checkout_session`,
+   `data.subscription` or `data.installment`, then
    tell your records from others' by the null id ("The Partner Terms"), and update state by
    `status`, not by arrival order.
 
@@ -347,11 +489,11 @@ requirement, not an optimization.
 | File | Use it for |
 |---|---|
 | `reference/platform-integration-guide.md` | The contract (Guide); also at https://onfirehealth.com/developers/platform-connection |
-| `reference/errata.md` | Where each erratum earlier versions cited now lives in the Guide; none is open |
+| `reference/errata.md` | Where each erratum earlier versions cited now lives in the Guide (none is open) |
 | `reference/receiver.md` | Webhook receiver details, pseudocode, and how to run the vectors |
 | `reference/original-paths.md` | The paths used before `/api/partner/v1/`: where each moved, and how their errors, scopes and limits differ |
 | `reference/not-available.md` | What doesn't exist yet, and what to say when asked |
 | `fixtures/` | A real signed delivery for every event Onfire sends, as the app that created the record receives it today, and `manifest.json` |
-| `fixtures/other-app/` | Each `invoice.*`, `checkout_session.*` and `subscription.*` event as another connected app receives it |
+| `fixtures/other-app/` | Each `invoice.*`, `checkout_session.*`, `subscription.*` and `installment.*` event as another connected app receives it |
 | `fixtures/gate-closed/` | The same events as the creating app received them while the sharing gate was closed: no `client` |
 | `vectors/signature.json` | Language-agnostic verification cases and a dedupe case |

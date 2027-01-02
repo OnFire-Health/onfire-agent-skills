@@ -136,9 +136,11 @@ requires it to pass the signature test vectors shipped with the skill before cal
 
 1. Deploy the receiver at a public **HTTPS** URL. It must answer `POST` directly, with no login,
    redirect or bot check in front.
-2. Send that URL to partner@onfirehealth.com. If you use Checkout Sessions, ask for
+2. Send that URL to partners@onfirehealth.com. If you use Checkout Sessions, ask for
    `checkout_session.payment_processing` and `checkout_session.payment_paid` **by name**; by
-   default you only get `invoice.*`.
+   default you only get `invoice.*`. If your payers can pay an order over time, ask for the
+   `installment.*` events by name too: each installment's money arrives only on
+   `installment.paid`.
 3. Store the `whsec_…` signing secret Onfire sends back, and ask Onfire for a test delivery
    (`webhook.ping`).
 
@@ -177,9 +179,9 @@ paths gets the same errors as text in `detail`; `reference/original-paths.md` ma
 | Consent completes but your callback never receives a code | The redirect URL isn't registered, or doesn't match exactly (scheme, host, path). Check with Onfire. |
 | `invalid_client` from the Token URL | Wrong `client_id`/`client_secret`, or credentials for a different environment than the Token URL. |
 | 404 when exchanging the code | You called the API base instead of the Token URL. |
-| 401 `token_refused` on a documented endpoint | Usually a token from another environment. Check that the Token URL and the API base are for the same environment (both staging or both production). If they match, Onfire may have suspended the integration; it emails your contact when it does. Write to partner@onfirehealth.com. |
+| 401 `token_refused` on a documented endpoint | Usually a token from another environment. Check that the Token URL and the API base are for the same environment (both staging or both production). If they match, Onfire may have suspended the integration; it emails your contact when it does. Write to partners@onfirehealth.com. |
 | 403 `connection_revoked` on `?scope=all` | The practitioner revoked your app, whether or not they've accepted the Partner Terms. They must connect it again; then use a token from that new consent. |
-| 403 on `?scope=all` with a `read_all_…` code | Before 2026-11-22, this meant the practitioner hadn't accepted the Partner Terms. They now apply to everyone, so it shouldn't happen. Read your own invoices, and write to partner@onfirehealth.com. |
+| 403 on `?scope=all` with a `read_all_…` code | Before 2026-11-22, this meant the practitioner hadn't accepted the Partner Terms. They now apply to everyone, so it shouldn't happen. Read your own invoices, and write to partners@onfirehealth.com. |
 | 429 `rate_limited` | Over a rate limit: 120 requests a minute per practitioner on each endpoint, or, from one IP address, 100 failed authentications or 600 requests in all a minute. Wait for `Retry-After`, spread calls out, and use webhooks rather than polling. |
 | `invalid_grant` on exchange | The code was already used, expired, or the `redirect_uri` sent doesn't match the registered one. |
 | 403 `insufficient_scope` | The token lacks the scope named in `param`. Reconnect with `scope=payment-connection offline_access`, or with the scope it names. A write scope needs an admin of the practice to consent. |
@@ -190,10 +192,10 @@ paths gets the same errors as text in `detail`; `reference/original-paths.md` ma
 ## Adding an environment
 
 Production and staging each have their own client, redirect URL and webhook signing secret. To
-add staging later, or another redirect URL, email partner@onfirehealth.com. Keep the two
+add staging later, or another redirect URL, email partners@onfirehealth.com. Keep the two
 environments' configuration separate (step 2).
 
 ## Contact
 
-partner@onfirehealth.com: credentials, staging access, redirect and webhook URLs, secret
+partners@onfirehealth.com: credentials, staging access, redirect and webhook URLs, secret
 rotation, test deliveries.
